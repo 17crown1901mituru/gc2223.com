@@ -1,0 +1,243 @@
+name: AntiGravity Full Orchestrator
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "worker/**"
+      - "infra/**"
+      - "governance-policy.json"
+      - "firestore.rules"
+      - ".github/workflows/antigravity-orchestrator.yml"
+  workflow_dispatch:
+    inputs:
+      pipeline_mode:
+        description: "Orchestration mode (full_sync / worker_deploy / terraform_plan / health_audit)"
+        required: true
+        default: "full_sync"
+        type: choice
+        options:
+          - full_sync
+          - worker_deploy
+          - terraform_plan
+          - health_audit
+      target_env:
+        description: "Environment (dev / prod)"
+        required: false
+        default: "dev"
+      apply_terraform:
+        description: "Apply Terraform changes when plan succeeds"
+        required: false
+        type: boolean
+        default: false
+      triggered_by:
+        description: "Origin (android / email-worker / cron / termux / push)"
+        required: false
+        default: "antigravity-orchestrator"
+      trace_id:
+        description: "Distributed trace ID"
+        required: false
+        default: ""
+      traceparent:
+        description: "W3C OpenTelemetry traceparent header"
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: orchestrator-${{ inputs.target_env || github.ref_name }}-${{ inputs.pipeline_mode || 'full_sync' }}
+  cancel-in-progress: false
+
+jobs:
+  dag-init:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      trace_id: ${{ steps.ctx.outputs.trace_id }}
+      completed_nodes: ${{ steps.ctx.outputs.completed_nodes }}
+      pipeline_mode: ${{ steps.ctx.outputs.pipeline_mode }}
+    steps:
+      - name: Resolve DAG Trace & Checkpoints via Keyless GitHub OIDC
+        id: ctx
+        env:
+          GATEWAY_URL: ${{ vars.ANTIGRAVITY_GATEWAY_URL || 'https://gc2223.com' }}
+        run: |
+          TID="${{ inputs.trace_id }}"
+          if [ -z "$TID" ]; then TID="gh-${{ github.run_id }}"; fi
+          MODE="${{ inputs.pipeline_mode }}"
+          if [ -z "$MODE" ]; then MODE="full_sync"; fi
+          echo "trace_id=$TID" >> "$GITHUB_OUTPUT"
+          echo "pipeline_mode=$MODE" >> "$GITHUB_OUTPUT"
+          COMPLETED=""
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            GH_OIDC_TOKEN=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://gc2223.com" | jq -r '.value // empty' || true)
+            if [ -n "$GH_OIDC_TOKEN" ]; then
+              STATUS_JSON=$(curl -fsS -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" "${GATEWAY_URL}/v1/dag/status/$TID" || echo '{"checkpoint":{"completedNodes":{}}}')
+              COMPLETED=$(echo "$STATUS_JSON" | jq -r '(.checkpoint.completedNodes // .completedNodes // {}) | keys | join(",")' 2>/dev/null || echo "")
+            fi
+          fi
+          echo "completed_nodes=$COMPLETED" >> "$GITHUB_OUTPUT"
+
+  deploy-gateway-worker:
+    if: needs.dag-init.outputs.pipeline_mode == 'full_sync' || needs.dag-init.outputs.pipeline_mode == 'worker_deploy'
+    needs: [dag-init]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      worker_version: ${{ steps.canary.outputs.worker_version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Cloudflare Worker & Subagent Unit Tests
+        working-directory: worker
+        run: npm test
+
+      - name: Sync Governance Policy & Checkpoint via Keyless GitHub OIDC (Deploy via Tokenless Workers Builds)
+        id: canary
+        if: hashFiles('worker/wrangler.toml') != '' && !contains(needs.dag-init.outputs.completed_nodes, 'deploy-gateway-worker')
+        working-directory: worker
+        env:
+          GATEWAY_URL: ${{ vars.ANTIGRAVITY_GATEWAY_URL || 'https://gc2223.com' }}
+        run: |
+          echo "Deployment uses tokenless Cloudflare Workers Builds Git integration (zero API tokens)."
+          echo "worker_version=workers-builds-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            GH_OIDC_TOKEN=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://gc2223.com" | jq -r '.value // empty' || true)
+            if [ -n "$GH_OIDC_TOKEN" ]; then
+              if [ -f "../governance-policy.json" ]; then
+                curl -fsS -X POST "${GATEWAY_URL}/v1/policy/sync" \
+                  -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" \
+                  -H "traceparent: ${{ inputs.traceparent }}" \
+                  -H "Content-Type: application/json" \
+                  --data-binary "@../governance-policy.json" || true
+              fi
+              curl -fsS -X POST "${GATEWAY_URL}/v1/dag/checkpoint" \
+                -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "{\"traceId\":\"${{ needs.dag-init.outputs.trace_id }}\",\"node\":\"deploy-gateway-worker\",\"status\":\"COMPLETED\",\"output\":\"workers-builds-${GITHUB_SHA::7}\"}" || true
+            fi
+          fi
+
+  terraform-verify:
+    if: needs.dag-init.outputs.pipeline_mode == 'full_sync' || needs.dag-init.outputs.pipeline_mode == 'terraform_plan'
+    needs: [dag-init]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      tf_rev: ${{ steps.tf_plan.outputs.tf_rev }}
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Keyless GCP Auth via Workload Identity Federation
+        if: vars.GCP_WIF_PROVIDER != '' && vars.GCP_WIF_SERVICE_ACCOUNT != '' && !contains(needs.dag-init.outputs.completed_nodes, 'terraform-verify')
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_WIF_SERVICE_ACCOUNT }}
+
+      - uses: hashicorp/setup-terraform@v3
+        if: "!contains(needs.dag-init.outputs.completed_nodes, 'terraform-verify')"
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform Validate, Ephemeral Plan & Optional Converge (Keyless WIF + OIDC)
+        id: tf_plan
+        if: "!contains(needs.dag-init.outputs.completed_nodes, 'terraform-verify')"
+        env:
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0439741065' }}
+          TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID || '3e877e6b21aadb5d208212e13e63b7bb' }}
+          TF_VAR_billing_account_id: ${{ vars.GCP_BILLING_ACCOUNT_ID }}
+          GATEWAY_URL: ${{ vars.ANTIGRAVITY_GATEWAY_URL || 'https://gc2223.com' }}
+        run: |
+          terraform init -input=false
+          terraform validate
+          if [ -n "${{ vars.GCP_WIF_PROVIDER }}" ] && [ -n "${{ vars.GCP_WIF_SERVICE_ACCOUNT }}" ]; then
+            terraform plan -no-color -input=false -out=tfplan
+            terraform show -json tfplan > tfplan.json
+            if [ -d "../policy-library" ] && command -v gcloud >/dev/null 2>&1; then
+              gcloud beta terraform vet tfplan.json --policy-library=../policy-library
+            fi
+            if [ "${{ inputs.apply_terraform }}" = "true" ] || [ "${{ vars.AUTO_APPLY_TERRAFORM }}" = "true" ]; then
+              terraform apply -no-color -input=false -auto-approve tfplan
+            fi
+          else
+            echo "GCP WIF not yet configured; infra/main.tf validated statically without state mutation."
+          fi
+          TF_REV="rev-${GITHUB_RUN_NUMBER:-1}"
+          echo "tf_rev=$TF_REV" >> "$GITHUB_OUTPUT"
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            GH_OIDC_TOKEN=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://gc2223.com" | jq -r '.value // empty' || true)
+            if [ -n "$GH_OIDC_TOKEN" ]; then
+              curl -fsS -X POST "${GATEWAY_URL}/v1/dag/checkpoint" \
+                -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "{\"traceId\":\"${{ needs.dag-init.outputs.trace_id }}\",\"node\":\"terraform-verify\",\"status\":\"COMPLETED\",\"output\":\"$TF_REV\"}" || true
+            fi
+          fi
+
+      - name: Scrub Ephemeral Plan Files
+        if: always()
+        run: rm -f tfplan tfplan.json
+
+  health-audit:
+    if: always() && (needs.dag-init.outputs.pipeline_mode == 'full_sync' || needs.dag-init.outputs.pipeline_mode == 'health_audit')
+    needs: [dag-init, deploy-gateway-worker, terraform-verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - name: Probe Gateway, Sync Subagent Completion & Escalate Failures via Keyless OIDC
+        env:
+          GATEWAY_URL: ${{ vars.ANTIGRAVITY_GATEWAY_URL || 'https://gc2223.com' }}
+        run: |
+          curl -fsS "${GATEWAY_URL}/health" || echo "::warning::Gateway health endpoint unreachable"
+          GH_OIDC_TOKEN=""
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            GH_OIDC_TOKEN=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://gc2223.com" | jq -r '.value // empty' || true)
+          fi
+          if [ -n "$GH_OIDC_TOKEN" ]; then
+            curl -sS -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" "${GATEWAY_URL}/v1/control-plane/versions" || true
+            curl -sS -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" "${GATEWAY_URL}/v1/orchestrate/subagent/status" || true
+          fi
+          if [ "${{ needs.deploy-gateway-worker.result }}" = "failure" ] || [ "${{ needs.terraform-verify.result }}" = "failure" ]; then
+            if [ -n "$GH_OIDC_TOKEN" ]; then
+              curl -sS -X POST "${GATEWAY_URL}/v1/workflow-error" \
+                -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" \
+                -H "traceparent: ${{ inputs.traceparent }}" \
+                -H "Content-Type: application/json" \
+                -d "{\"recipientEmail\":\"gc2223.com@gmail.com\",\"repo\":\"${{ github.repository }}\",\"workflow\":\"antigravity-orchestrator.yml\",\"runId\":${{ github.run_id }},\"retryCount\":0,\"traceId\":\"${{ needs.dag-init.outputs.trace_id }}\",\"traceparent\":\"${{ inputs.traceparent }}\",\"errorLog\":\"Orchestrator DAG failure in ${{ needs.dag-init.outputs.pipeline_mode }} (sanitized metadata only; inspect GitHub Run UI).\"}" || true
+            fi
+            exit 1
+          fi
+          if [ -n "$GH_OIDC_TOKEN" ]; then
+            curl -fsS -X POST "${GATEWAY_URL}/v1/orchestrate/solution-complete" \
+              -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" \
+              -H "traceparent: ${{ inputs.traceparent }}" \
+              -H "Content-Type: application/json" \
+              -d "{\"blueprintHash\":\"infra/main.tf\",\"solutionTitle\":\"GitHub Orchestrator ${GITHUB_SHA::7}\"}" || true
+            curl -fsS -X POST "${GATEWAY_URL}/v1/dag/checkpoint" \
+              -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "{\"traceId\":\"${{ needs.dag-init.outputs.trace_id }}\",\"node\":\"health-audit\",\"status\":\"COMPLETED\",\"output\":\"ok\"}" || true
+          fi

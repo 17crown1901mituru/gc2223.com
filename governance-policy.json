@@ -1,0 +1,53 @@
+{
+  "policyVersion": "2026.11.20",
+  "rateLimits": {
+    "aiHourly": 30,
+    "ghHourly": 15,
+    "emailHourly": 15
+  },
+  "saif": {
+    "minConfidence": 0.85,
+    "requireReasoning": true
+  },
+  "slo": {
+    "availabilityTargetPct": 99.0,
+    "maxLatencyMs": 300000,
+    "burnRateAlertThreshold": 2.0
+  },
+  "security": {
+    "sandboxUntrustedData": true,
+    "blockTaintedAutoExec": true,
+    "dlpRedactEnabled": true
+  },
+  "federation": {
+    "defaultCapabilities": [
+      "termux",
+      "android_sms"
+    ],
+    "heavyCapabilities": [
+      "heavy_build",
+      "docker",
+      "tf_apply"
+    ]
+  },
+  "approvalRequiredActions": [
+    "tf_apply",
+    "tf_destroy",
+    "ci_rerun",
+    "dep_update",
+    "saif_low_conf_exec",
+    "tainted_external_exec"
+  ],
+  "allowedTermuxPresets": [
+    "antigravity_health",
+    "gh_auth_status",
+    "gh_run_list",
+    "gh_workflow_run",
+    "wrangler_whoami",
+    "wrangler_deploy",
+    "gcloud_auth_list",
+    "git_pull",
+    "tf_plan",
+    "tf_apply"
+  ]
+}

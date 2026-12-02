@@ -1,0 +1,117 @@
+name: AntiGravity Hub Release APK
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Optional versionName override (defaults to 1.0.<run_number>)"
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: android-release-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-release-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK & Accept Licenses
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Prepare Release Signing Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-upload-key.jks"
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE_FILE}"
+            echo "Using repository release signing keystore from GitHub Secrets."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD secrets are not set. Generating an ephemeral CI keystore so assembleRelease can produce a signed APK artifact."
+            EPHEMERAL_PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::${EPHEMERAL_PASS}"
+            keytool -genkeypair -v \
+              -keystore "${KEYSTORE_FILE}" \
+              -storepass "${EPHEMERAL_PASS}" \
+              -alias upload \
+              -keypass "${EPHEMERAL_PASS}" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -dname "CN=AntiGravity Hub CI,O=AntiGravity,C=US"
+            {
+              echo "CI_STORE_PASSWORD=${EPHEMERAL_PASS}"
+              echo "CI_KEY_PASSWORD=${EPHEMERAL_PASS}"
+            } >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+
+      - name: Build AntiGravity Hub Release APK (:app:assembleRelease)
+        env:
+          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
+          STORE_PASSWORD: ${{ env.CI_STORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ env.CI_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+          DEFAULT_WEB_CLIENT_ID: ${{ secrets.DEFAULT_WEB_CLIENT_ID }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          VERSION_NAME="${INPUT_VERSION_NAME:-1.0.${GITHUB_RUN_NUMBER}}"
+          gradle :app:assembleRelease \
+            -PappVersionCode="${GITHUB_RUN_NUMBER}" \
+            -PappVersionName="${VERSION_NAME}" \
+            --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+
+      - name: Verify Release APK Signature & Publish Summary
+        run: |
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+          {
+            echo "## AntiGravity Hub Release APK"
+            echo "- Application ID: \`com.gc2223.antigravity\`"
+            echo "- Version Code: \`${{ github.run_number }}\`"
+            for apk in app/build/outputs/apk/release/*.apk; do
+              [ -f "$apk" ] || continue
+              echo "### $apk"
+              "$APKSIGNER" verify --print-certs "$apk" | sed 's/^/- /'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up Temporary Keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release-upload-key.jks" my-upload-key.jks
+
+      - name: Upload AntiGravity Hub Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravity-hub-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 30
+          if-no-files-found: error

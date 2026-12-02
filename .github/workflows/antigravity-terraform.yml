@@ -1,0 +1,166 @@
+name: AntiGravity Terraform Provisioner
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "infra/**"
+      - "governance-policy.json"
+      - ".github/workflows/antigravity-terraform.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "infra/**"
+  workflow_dispatch:
+    inputs:
+      tf_action:
+        description: "Terraform action (plan / apply / destroy)"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+      target_env:
+        description: "Target environment"
+        required: false
+        default: "dev"
+      triggered_by:
+        description: "Trigger source"
+        required: false
+        default: "antigravity-android"
+      retry_count:
+        description: "Self-heal retry counter"
+        required: false
+        default: "0"
+      trace_id:
+        description: "Distributed trace ID across Worker/Actions/Termux"
+        required: false
+        default: ""
+      traceparent:
+        description: "W3C OpenTelemetry traceparent header"
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: terraform-${{ inputs.target_env || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: infra
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Keyless GCP Auth via Workload Identity Federation
+        id: gcp_auth
+        if: vars.GCP_WIF_PROVIDER != '' && vars.GCP_WIF_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_WIF_SERVICE_ACCOUNT }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform Init & Validate (Keyless)
+        id: tf_init
+        env:
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0439741065' }}
+        run: |
+          echo "trace_id=${{ inputs.trace_id }}"
+          terraform init -input=false
+          terraform validate
+
+      - name: Terraform Plan (ephemeral; scrubbed after run)
+        id: tf_plan
+        if: vars.GCP_WIF_PROVIDER != '' && vars.GCP_WIF_SERVICE_ACCOUNT != ''
+        env:
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0439741065' }}
+          TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID || '3e877e6b21aadb5d208212e13e63b7bb' }}
+          TF_VAR_billing_account_id: ${{ vars.GCP_BILLING_ACCOUNT_ID }}
+        run: |
+          terraform plan -no-color -input=false -out=tfplan
+          terraform show -json tfplan > tfplan.json
+          if [ -d "../policy-library" ] && command -v gcloud >/dev/null 2>&1; then
+            gcloud beta terraform vet tfplan.json --policy-library=../policy-library
+          fi
+
+      - name: Terraform Apply (on dispatch apply or main push with AUTO_APPLY_TERRAFORM=true)
+        if: |
+          github.event_name != 'pull_request' &&
+          vars.GCP_WIF_PROVIDER != '' && vars.GCP_WIF_SERVICE_ACCOUNT != '' &&
+          (inputs.tf_action == 'apply' || (github.event_name == 'push' && vars.AUTO_APPLY_TERRAFORM == 'true'))
+        env:
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0439741065' }}
+          TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID || '3e877e6b21aadb5d208212e13e63b7bb' }}
+          TF_VAR_billing_account_id: ${{ vars.GCP_BILLING_ACCOUNT_ID }}
+        run: |
+          terraform apply -no-color -input=false -auto-approve tfplan
+
+      - name: Terraform Destroy (explicit dispatch only)
+        if: |
+          github.event_name == 'workflow_dispatch' &&
+          inputs.tf_action == 'destroy' &&
+          vars.GCP_WIF_PROVIDER != '' && vars.GCP_WIF_SERVICE_ACCOUNT != ''
+        env:
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0439741065' }}
+          TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID || '3e877e6b21aadb5d208212e13e63b7bb' }}
+          TF_VAR_billing_account_id: ${{ vars.GCP_BILLING_ACCOUNT_ID }}
+        run: |
+          terraform destroy -no-color -input=false -auto-approve
+
+      - name: Scrub Ephemeral Plan & Sensitive Temporary Files
+        if: always()
+        run: rm -f tfplan tfplan.json ../tf_run.log
+
+      - name: Publish Non-Secret Terraform Summary
+        if: always()
+        run: |
+          {
+            echo "## AntiGravity Terraform Sync (100% Keyless WIF + Zero-Log-Leak)"
+            echo "- Event: \`${{ github.event_name }}\`"
+            echo "- Action: \`${{ inputs.tf_action || 'plan' }}\`"
+            echo "- GCP Keyless WIF: \`${{ vars.GCP_WIF_PROVIDER != '' && vars.GCP_WIF_SERVICE_ACCOUNT != '' }}\`"
+            echo "- Static API Keys / SA Keys Used: \`false\`"
+            echo "- Ephemeral plan artifacts scrubbed: \`true\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notify Self-Heal Worker via Keyless GitHub OIDC on Failure
+        if: failure()
+        env:
+          GATEWAY_URL: ${{ vars.ANTIGRAVITY_GATEWAY_URL || 'https://gc2223.com' }}
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "GitHub OIDC runtime not present; skipping webhook notification."
+            exit 0
+          fi
+          GH_OIDC_TOKEN=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://gc2223.com" | jq -r '.value // empty' || true)
+          if [ -z "$GH_OIDC_TOKEN" ]; then exit 0; fi
+          curl -sS -X POST "${GATEWAY_URL}/v1/workflow-error" \
+            -H "X-GitHub-Oidc-Token: ${GH_OIDC_TOKEN}" \
+            -H "traceparent: ${{ inputs.traceparent }}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"recipientEmail\": \"gc2223.com@gmail.com\",
+              \"repo\": \"${{ github.repository }}\",
+              \"workflow\": \"antigravity-terraform.yml\",
+              \"runId\": ${{ github.run_id }},
+              \"retryCount\": ${{ inputs.retry_count || '0' }},
+              \"traceId\": \"${{ inputs.trace_id }}\",
+              \"traceparent\": \"${{ inputs.traceparent }}\",
+              \"errorLog\": \"Terraform run #${{ github.run_id }} failed (raw plan/log scrubbed to prevent secret persistence; inspect GitHub Run UI directly).\"
+            }" || true

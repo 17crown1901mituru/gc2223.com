@@ -1,0 +1,39 @@
+name = "antigravity-stateless-mcp"
+account_id = "3e877e6b21aadb5d208212e13e63b7bb"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [
+  { pattern = "gc2223.com/*", zone_name = "gc2223.com" },
+  { pattern = "dev.gc2223.com/*", zone_name = "gc2223.com" }
+]
+
+[vars]
+STATELESS_MCP_MODE = "true"
+MCP_ROUTE = "gc2223.com/*"
+MAX_REQUESTS_PER_MINUTE = "60"
+VERIFY_GOOGLE_JWKS = "false"
+MITSURU_QUOTE_RECIPIENT = "MITSURU-DENKI@gc2223.com"
+DEV_SENDER_EMAIL = "dev@gc2223.com"
+APK_DOWNLOAD_URL = "https://dev.gc2223.com/download/AntiGravityHub.apk"
+GITHUB_DEFAULT_ORG = "gc2223-com"
+GITHUB_DEFAULT_REPO = "gc2223-com/gc2223_workspace"
+GITHUB_DEFAULT_WORKFLOW = "android-apk-build.yml"
+ADMIN_EMAIL = "gc2223.com@gmail.com"
+
+# Keyless bindings (no API keys needed — Workers AI `env.AI` & Email Routing `SEND_EMAIL`):
+# [ai]
+# binding = "AI"
+#
+# [[kv_namespaces]]
+# binding = "MAIL_KV"
+# id = "<your-mail-kv-namespace-id>"
+#
+# [[send_email]]
+# name = "SEND_EMAIL"
+#
+# Keyless OIDC / OAuth public client identifiers (optional):
+# - APPROVAL_HMAC_SECRET (HMAC key for @gc2223.com ephemeral session tokens)
+# - GOOGLE_OAUTH_CLIENT_ID
+# - GITHUB_OAUTH_CLIENT_ID

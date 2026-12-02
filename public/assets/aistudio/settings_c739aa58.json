@@ -1,0 +1,19 @@
+{
+  "agentMode": "accept-edits",
+  "allowNonWorkspaceAccess": true,
+  "artifactReviewPolicy": "always-proceed",
+  "notifications": true,
+  "pickerGrouping": "grouped",
+  "runningLightSpeed": "fast",
+  "toolPermission": "always-proceed",
+  "trustedWorkspaces": [
+    "/data/data/com.termux/files/home/gc2223_workspace/cloudflare/flareworker",
+    "/data/data/com.termux/files/home",
+    "/data/data/com.termux/files/home/gc2223_workspace",
+    "/data/data/com.termux/files/home/gc2223_workspace/agy-demo"
+  ],
+  "verbosity": "high",
+  "voice": {
+    "playbackSpeed": 2
+  }
+}

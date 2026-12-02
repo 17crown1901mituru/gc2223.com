@@ -1,0 +1,251 @@
+I1126 14:28:19.706143       6 server.go:2781] Starting language server process with pid 12610
+I1126 14:28:19.710972       6 server.go:2840] Language server version: 1.5.17
+I1126 14:28:19.711013       6 server.go:1313] Language server will attempt to listen on host localhost
+I1126 14:28:19.713073       6 server.go:1328] Language server listening on random port at 42069 for HTTPS (gRPC)
+I1126 14:28:19.714684       6 server.go:1336] Language server listening on random port at 33421 for HTTP
+W1126 14:28:19.721212      66 cache.go:169] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+W1126 14:28:19.721353      66 cache.go:169] Cache(userInfo): Singleflight refresh failed: failed to get load code assist response: error getting token source: You are not logged into Antigravity.
+I1126 14:28:19.721676      37 model_configs.go:230] Auth mode is unspecified, skipping fetchAvailableModels and returning empty response
+W1126 14:28:19.721898      22 cache.go:169] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1126 14:28:19.721954      22 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+E1126 14:28:19.723082      37 errorreport.go:282] Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.
+I1126 14:28:19.732010      43 store_client.go:714] summary store: starting background reconciliation (trigger=startup)
+W1126 14:28:19.741961      29 cache.go:169] Cache(peopleInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1126 14:28:19.742041      29 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+I1126 14:28:19.762263      43 store_client.go:764] summary store: reconciliation complete, synced 31 records
+W1126 14:28:19.799850       6 auth_store.go:162] OS credential manager unavailable (The name org.freedesktop.secrets was not provided by any .service files); falling back to file-based secret storage
+I1126 14:28:19.800013       6 auth_store.go:199] Using file-based secret storage at /data/data/com.termux/files/home/.config/antigravity/plugin-secrets.json
+I1126 14:28:19.800048       6 auth_store.go:199] Using file-based secret storage at /data/data/com.termux/files/home/.config/antigravity/plugin-secrets.json
+W1126 14:28:19.803882       6 defaults.go:712] failed to get cs path: cs path /usr/bin/cs invalid
+I1126 14:28:19.803939       6 manager.go:162] Creating trajectory store manager with proto store and SQLite store
+I1126 14:28:19.816690     114 manager.go:98] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] is enabled
+I1126 14:28:19.817006     114 manager.go:107] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.817029     114 manager.go:98] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] is enabled
+I1126 14:28:19.817117     114 manager.go:107] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.817127     114 manager.go:98] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] is enabled
+I1126 14:28:19.817224     114 manager.go:107] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.817241     114 manager.go:95] Migration [MIGRATION_ID_LIN_BUILTIN_TO_MARKETPLACE] is disabled, skipping entirely
+I1126 14:28:19.817256     114 manager.go:95] Migration [MIGRATION_ID_ADOPT_BWG_INSTALLS] is disabled, skipping entirely
+I1126 14:28:19.822210     114 manager.go:95] Migration [MIGRATION_ID_GDRIVE_BUILTIN_PLUGIN] is disabled, skipping entirely
+I1126 14:28:19.822242     114 manager.go:98] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] is enabled
+I1126 14:28:19.822580     114 manager.go:107] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.822609     114 manager.go:95] Migration [MIGRATION_ID_SPLIT_SCIENCE_PLUGIN] is disabled, skipping entirely
+I1126 14:28:19.865955       6 server.go:4258] initialized server successfully in 159.163154ms
+I1126 14:28:19.866020      63 server.go:5182] Auth succeeded, refreshing features and managers
+W1126 14:28:19.866201     116 cache.go:169] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1126 14:28:19.866246     116 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+E1126 14:28:19.866363      63 errorreport.go:282] Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.
+I1126 14:28:19.867239      63 server.go:5201] State refresh took 1ms
+I1126 14:28:19.867265      63 server.go:5217] [RemoteControl] Subscription callback triggered.
+I1126 14:28:19.867496      63 server.go:5220] [RemoteControl] RemoteControlEnabled value: false
+I1126 14:28:19.867510      63 server.go:6369] [RemoteControl] Session toggle is off, staying disconnected
+I1126 14:28:19.867720      63 server.go:6047] [RemoteControl] Resolved proxyServerURL: ""
+I1126 14:28:19.867843      63 profiler.go:231] Continuous pprof profiling is disabled.
+I1126 14:28:19.867899     128 manager.go:98] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] is enabled
+I1126 14:28:19.868009     128 manager.go:107] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.868020     128 manager.go:98] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] is enabled
+I1126 14:28:19.868070     128 manager.go:107] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.868077     128 manager.go:98] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] is enabled
+I1126 14:28:19.868130     128 manager.go:107] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.868143     128 manager.go:95] Migration [MIGRATION_ID_LIN_BUILTIN_TO_MARKETPLACE] is disabled, skipping entirely
+I1126 14:28:19.868152     128 manager.go:95] Migration [MIGRATION_ID_ADOPT_BWG_INSTALLS] is disabled, skipping entirely
+I1126 14:28:19.868178     128 manager.go:95] Migration [MIGRATION_ID_GDRIVE_BUILTIN_PLUGIN] is disabled, skipping entirely
+I1126 14:28:19.868183     128 manager.go:98] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] is enabled
+I1126 14:28:19.868243     128 manager.go:107] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1126 14:28:19.868255     128 manager.go:95] Migration [MIGRATION_ID_SPLIT_SCIENCE_PLUGIN] is disabled, skipping entirely
+I1126 14:28:19.868777     122 reconcile_summaries.go:94] [Summaries] reconcile checked 31 conversations, restored 0, cached 31, skipped 0, dropped 0, cancelled false in 0ms (resident: 0 -> 0)
+W1126 14:28:19.869348     115 rpcs_plugin_auth.go:110] Not reloading plugin MCP servers: cannot get the signed-in user: error getting token source: You are not logged into Antigravity.
+I1126 14:28:19.872910       1 auto_updater.go:372] Spawned background update process with PID 12630
+I1126 14:28:19.873037       1 common.go:194] Launching CLI mode
+E1126 14:28:19.873069       1 launchsteps.go:108] Failed to resolve GeminiDir ".gemini": .gemini must be an absolute path: path is not absolute, falling back to default
+I1126 14:28:19.873100       1 common.go:215] CLI app data directory: /data/data/com.termux/files/home/.gemini/antigravity-cli
+I1126 14:28:19.873168       1 server.go:315] Creating CLI server backend: product=antigravity workspaceDirs=[/data/data/com.termux/files/home/gc2223_workspace] appDataDir=/data/data/com.termux/files/home/.gemini/antigravity-cli languageServer=true codeAssist=true
+I1126 14:28:19.873432       1 auth_provider.go:1146] [AuthProvider] SetEnableBusinessLogin called with enable: true
+I1126 14:28:19.885028       1 server.go:2366] Backend project ID updated dynamically to: default-cli-project
+I1126 14:28:19.885112       1 analytics.go:249] CLI startup completed (took 182.637846ms, phases [main_entered=0ms ls_start=3ms ls_ready=164ms launch_cli=170ms backend_created=172ms project_resolved=182ms])
+I1126 14:28:19.885230       1 printmode.go:209] Print mode: starting (promptLength=60, model="", conversationID="")
+I1126 14:28:19.885273       1 manager.go:610] Initializing CLI store manager for workspace /data/data/com.termux/files/home/gc2223_workspace
+I1126 14:28:19.888264       1 cli_setting_manager.go:83] config.json not found or unreadable, using CLI settings only: open /data/data/com.termux/files/home/.gemini/config/config.json: no such file or directory
+I1126 14:28:19.888489       1 cli_setting_manager.go:98] CLI settings initialized: permissions=&{Allow:[command(*) mcp(*)] Deny:[command(rm -rf /) command(terraform destroy*)] Ask:[]}, toolPermission=always-proceed
+I1126 14:28:19.888524       1 manager.go:1796] SetCycleMode called: accept-edits
+I1126 14:28:19.902105       1 hooks_manager.go:54] loaded 0 named hooks from 0 hooks.json file(s)
+I1126 14:28:19.902152       1 manager.go:794] CLI store manager initialized successfully
+I1126 14:28:19.902168       1 session.go:79] Print mode: --dangerously-skip-permissions set, auto-approving all tool permissions
+I1126 14:28:19.902210       1 printmode.go:410] Print mode: not authenticated, trying silent auth
+I1126 14:28:19.902371     171 composite_token_storage.go:135] Using file-based token storage because Android (no OS keyring) detected
+I1126 14:28:19.903300     171 keyring.go:64] keyringAuth: loaded token, expiry=2026-11-25 20:01:55.392724067 +0900 JST expired=true
+I1126 14:28:20.238813     171 browser.go:268] token refreshed, new expiry=2026-11-26 15:28:19.238763642 +0900 JST m=+3599.855384077
+I1126 14:28:20.239441       1 auth.go:157] ChainedAuth: authenticated via keyring (effective: keyring)
+I1126 14:28:20.239468       1 server_oauth.go:221] applyAuthResult: email=17crown2223@gmail.com, authMethod=consumer, quotaProject=
+I1126 14:28:20.239647       1 server_oauth.go:226] OAuth: authenticated successfully as 17crown2223@gmail.com
+I1126 14:28:20.239658       1 server_oauth.go:235] b.codeAssistClient.AuthProvider (0x7909da0c30) is same as b.cliAuth (0x7909da0c30)
+W1126 14:28:20.240868     222 cache.go:201] Failed to refresh cache in background: admin controls not applicable
+W1126 14:28:20.240899     156 cache.go:201] Failed to refresh cache in background: admin controls not applicable
+I1126 14:28:21.803890       1 http_helpers.go:787] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0xf38c9561c630f589
+I1126 14:28:22.521499       1 http_helpers.go:787] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0x39479a764132b4f1
+I1126 14:28:22.597059       1 model_config_manager.go:375] Propagating selected model override to backend: label="Gemini 4 Hydrogen (High)"
+I1126 14:28:22.597416       1 printmode.go:412] Print mode: silent auth succeeded
+I1126 14:28:22.597316     143 quota_manager.go:68] doRefreshQuota: starting reload (force=true)
+I1126 14:28:22.597533     144 experiment_manager.go:66] Starting experiment refresh after login
+I1126 14:28:23.279142     237 code_assist_client.go:586] CCPA routed this account to AICode; serving AICode FetchConfig flags after 681.556077ms
+I1126 14:28:23.282545     144 http_helpers.go:108] UseAICodeMendel routing switch changed: false -> true
+I1126 14:28:23.282985     144 server.go:5888] [RemoteControl] Mendel flags changed (remote-control-setting-enabled=true, remote-control-proxy-server-url="jetski-webchannel.googleapis.com:443", enable-desktop-remote-control-federation=false, remote-control-webrtc-mesh=false), re-evaluating the connection
+I1126 14:28:23.283794     144 server.go:6369] [RemoteControl] Session toggle is off, staying disconnected
+I1126 14:28:23.283846     144 server.go:6047] [RemoteControl] Resolved proxyServerURL: ""
+I1126 14:28:23.283922     144 experiment_manager.go:70] Experiments refreshed after login
+I1126 14:28:23.284392     270 server.go:6369] [RemoteControl] Session toggle is off, staying disconnected
+I1126 14:28:23.284507     270 server.go:6047] [RemoteControl] Resolved proxyServerURL: ""
+I1126 14:28:23.284501     307 manager.go:1701] Reloading system slash commands
+W1126 14:28:23.304497     307 store.go:31] Terminal sandbox unavailable: android: no ZeroG VM configured; commands run directly on the host without a sandbox
+E1126 14:28:23.353395     724 skills.go:308] Failed to parse skill file /data/data/com.termux/files/home/.agents/skills/create_skills/SKILL.md: invalid frontmatter format
+I1126 14:28:23.908246     110 http_helpers.go:787] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x44462e8362ec8d20
+I1126 14:28:26.420970     110 http_helpers.go:787] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x96adda6400e8c28c
+I1126 14:28:26.691403     110 model_config_manager.go:375] Propagating selected model override to backend: label="Gemini 4 Hydrogen (High)"
+I1126 14:28:26.692500     143 quota_manager.go:68] doRefreshQuota: starting reload (force=true)
+I1126 14:28:26.693775     997 model_config_manager.go:375] Propagating selected model override to backend: label="Gemini 4 Hydrogen (High)"
+I1126 14:28:26.693896     144 experiment_manager.go:66] Starting experiment refresh after login
+I1126 14:28:26.698483       1 conversation_manager.go:836] Starting new conversation (agent=false)
+I1126 14:28:26.698632       1 server.go:1225] Creating new cascade trajectory (agentScript=false)
+I1126 14:28:26.698652       1 server.go:1252] Conversation using project ID: default-cli-project
+I1126 14:28:26.699180     144 server.go:6369] [RemoteControl] Session toggle is off, staying disconnected
+I1126 14:28:26.699208     144 server.go:6047] [RemoteControl] Resolved proxyServerURL: ""
+I1126 14:28:26.699224     144 experiment_manager.go:70] Experiments refreshed after login
+I1126 14:28:26.699373     320 manager.go:1701] Reloading system slash commands
+E1126 14:28:26.723294    1400 skills.go:308] Failed to parse skill file /data/data/com.termux/files/home/.agents/skills/create_skills/SKILL.md: invalid frontmatter format
+I1126 14:28:26.745858       1 server.go:1269] Created conversation ecffa944-9505-47b0-b83a-0a966d579b2c (backend=BACKEND_TYPE_UNSPECIFIED)
+I1126 14:28:26.746240       1 server.go:3577] GetConversationDetail: found conversation ecffa944-9505-47b0-b83a-0a966d579b2c (active=true)
+I1126 14:28:26.746666       1 server.go:3577] GetConversationDetail: found conversation ecffa944-9505-47b0-b83a-0a966d579b2c (active=true)
+I1126 14:28:26.746683       1 conversation_manager.go:900] project: switching to conversation belonging to project ID: default-cli-project
+I1126 14:28:26.746748       1 server.go:2366] Backend project ID updated dynamically to: default-cli-project
+I1126 14:28:26.746767       1 cli_setting_manager.go:228] ApplyProjectPermissionGrants: no grants for project "CLI Project", cleared project permissions
+I1126 14:28:26.746786       1 conversation_manager.go:916] project: synced active project to "CLI Project" (id=default-cli-project) from conversation switch
+I1126 14:28:26.746797       1 conversation_manager.go:1282] Streaming conversation ecffa944-9505-47b0-b83a-0a966d579b2c
+I1126 14:28:26.747029       1 server.go:3577] GetConversationDetail: found conversation ecffa944-9505-47b0-b83a-0a966d579b2c (active=true)
+I1126 14:28:26.747755       1 server.go:1287] Starting conversation update stream for ecffa944-9505-47b0-b83a-0a966d579b2c
+I1126 14:28:26.747808       1 session.go:201] Print mode: conversation=ecffa944-9505-47b0-b83a-0a966d579b2c, sending message
+I1126 14:28:26.747820       1 manager.go:1701] Reloading system slash commands
+I1126 14:28:26.748085     975 manager.go:1745] Reloading system slash commands and skills
+I1126 14:28:26.748102     975 manager.go:1701] Reloading system slash commands
+I1126 14:28:26.754156     320 manager.go:1710] Slash commands unchanged, skipping update
+E1126 14:28:26.764072    2417 skills.go:308] Failed to parse skill file /data/data/com.termux/files/home/.agents/skills/create_skills/SKILL.md: invalid frontmatter format
+E1126 14:28:26.775193    2721 skills.go:308] Failed to parse skill file /data/data/com.termux/files/home/.agents/skills/create_skills/SKILL.md: invalid frontmatter format
+I1126 14:28:26.791485     975 manager.go:1710] Slash commands unchanged, skipping update
+I1126 14:28:26.793508       1 manager.go:1710] Slash commands unchanged, skipping update
+I1126 14:28:26.793766       1 conversation_manager.go:1080] Forwarding user message to conversation ecffa944-9505-47b0-b83a-0a966d579b2c (items=1, media=0)
+I1126 14:28:26.793788       1 server.go:1883] Sending user message to conversation ecffa944-9505-47b0-b83a-0a966d579b2c (items=1, media=0)
+I1126 14:28:26.796036       1 latency_breakdown.go:168] SEND_USER_CASCADE_MESSAGE_LATENCY latency breakdown: map[active_user_state_latency_ms:0 blocking:false cascade_id:ecffa944-9505-47b0-b83a-0a966d579b2c cascade_send_latency_ms:1 hydrate_slash_commands_latency_ms:0 load_trajectory_latency_ms:0 media_count:0 media_summaries_latency_ms:0 message_origin:AGENT_MESSAGE_ORIGIN_UNSPECIFIED resolve_agent_config_latency_ms:0 save_media_latency_ms:0 saved_media_count:0 status:OK total_latency_ms:1 trajectory_id:92dce427-8299-4852-9577-19b77d11fc6f user_prompt_submit_hooks_latency_ms:0]
+E1126 14:28:26.814465    3744 skills.go:308] Failed to parse skill file /data/data/com.termux/files/home/.agents/skills/create_skills/SKILL.md: invalid frontmatter format
+E1126 14:28:26.825385    4060 skills.go:308] Failed to parse skill file /data/data/com.termux/files/home/.agents/skills/create_skills/SKILL.md: invalid frontmatter format
+I1126 14:28:26.852016    2996 monitor_config_manager_external.go:53] externalMonitorConfigManager: initialized with embedded config (3 monitors)
+I1126 14:28:26.853232    2996 monitoring.go:476] [Sonar] Resolved active tags: [jetski_mode_turbo policy_guardian sonar_skip_tags] (detected surface: "")
+I1126 14:28:26.853343    2996 monitoring.go:476] [Sonar] Resolved active tags: [jetski_mode_turbo policy_guardian sonar_skip_tags] (detected surface: "")
+E1126 14:28:27.270850    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.agents/skills/: read /data/data/com.termux/files/home/gc2223_workspace/OrchestraAntiGravity/my_agent/.agents/skills: is a directory
+E1126 14:28:27.296554    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/brain/0df27def-7744-42e2-b484-22fe426cbfba/.system_generated/logs/chunks/transcript_full/00000002.jsonl: bytes are not valid utf8
+E1126 14:28:27.298259    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/brain/0df27def-7744-42e2-b484-22fe426cbfba/.system_generated/logs/chunks/transcript_full/00000003.jsonl: bytes are not valid utf8
+I1126 14:28:27.413030     143 quota_manager.go:68] doRefreshQuota: starting reload (force=true)
+E1126 14:28:27.668352    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/brain/d3a2ac06-8826-4d95-92d2-222da156e916/.system_generated/logs/chunks/transcript_full/00000001.jsonl: bytes are not valid utf8
+E1126 14:28:27.669053    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/brain/d3a2ac06-8826-4d95-92d2-222da156e916/.system_generated/logs/chunks/transcript_full/00000002.jsonl: bytes are not valid utf8
+E1126 14:28:27.749222    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/conversation_summaries.db: bytes are not valid utf8
+E1126 14:28:27.751408    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/implicit/6dcab965-531a-473c-b7de-24aa30c6b822.pb: bytes are not valid utf8
+E1126 14:28:27.751875    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/implicit/9685f928-88f9-4fb0-a1f8-8fe352995812.pb: bytes are not valid utf8
+E1126 14:28:27.752478    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/implicit/c49d511e-8a05-4a02-b9cf-484af78e42d6.pb: bytes are not valid utf8
+E1126 14:28:27.753523    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/antigravity-cli/jetbox_summaries_proto.pb: bytes are not valid utf8
+E1126 14:28:27.764807    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/config/plugins/gemini-skills/: read /data/data/com.termux/files/home/gc2223_workspace/OrchestraAntiGravity/my_agent/.gemini/config/plugins/gemini-skills: is a directory
+E1126 14:28:27.764900    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/config/plugins/modern-web-guidance/: read /data/data/com.termux/files/home/gc2223_workspace/OrchestraAntiGravity/my_agent/.gemini/config/plugins/modern-web-guidance: is a directory
+E1126 14:28:27.995644    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/chrome-devtools-mcp/tests/trace-processing/fixtures/basic-trace.json.gz: bytes are not valid utf8
+I1126 14:28:28.015031     996 http_helpers.go:787] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x14cd27886a4b4739
+E1126 14:28:28.304196    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/apps-dark.png: bytes are not valid utf8
+E1126 14:28:28.304418    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/apps-light.png: bytes are not valid utf8
+E1126 14:28:28.304633    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/beaker-dark.png: bytes are not valid utf8
+E1126 14:28:28.304830    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/beaker-light.png: bytes are not valid utf8
+E1126 14:28:28.305008    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/bell-dark.png: bytes are not valid utf8
+E1126 14:28:28.305227    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/bell-light.png: bytes are not valid utf8
+E1126 14:28:28.306066    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/book-dark.png: bytes are not valid utf8
+E1126 14:28:28.306414    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/book-light.png: bytes are not valid utf8
+E1126 14:28:28.306603    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/check-circle-dark.png: bytes are not valid utf8
+E1126 14:28:28.306772    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/check-circle-light.png: bytes are not valid utf8
+E1126 14:28:28.307182    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/code-square-dark.png: bytes are not valid utf8
+E1126 14:28:28.307457    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/code-square-light.png: bytes are not valid utf8
+E1126 14:28:28.307649    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/codescan-dark.png: bytes are not valid utf8
+E1126 14:28:28.307807    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/codescan-light.png: bytes are not valid utf8
+E1126 14:28:28.307981    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/comment-discussion-dark.png: bytes are not valid utf8
+E1126 14:28:28.308133    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/comment-discussion-light.png: bytes are not valid utf8
+E1126 14:28:28.308288    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/copilot-dark.png: bytes are not valid utf8
+E1126 14:28:28.308470    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/copilot-light.png: bytes are not valid utf8
+E1126 14:28:28.308918    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/dependabot-dark.png: bytes are not valid utf8
+E1126 14:28:28.309139    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/dependabot-light.png: bytes are not valid utf8
+E1126 14:28:28.309361    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/file-dark.png: bytes are not valid utf8
+E1126 14:28:28.309575    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/file-light.png: bytes are not valid utf8
+E1126 14:28:28.309777    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-branch-dark.png: bytes are not valid utf8
+E1126 14:28:28.309993    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-branch-light.png: bytes are not valid utf8
+E1126 14:28:28.310188    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-commit-dark.png: bytes are not valid utf8
+E1126 14:28:28.310385    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-commit-light.png: bytes are not valid utf8
+E1126 14:28:28.310591    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-merge-dark.png: bytes are not valid utf8
+E1126 14:28:28.310814    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-merge-light.png: bytes are not valid utf8
+E1126 14:28:28.310936    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-pull-request-dark.png: bytes are not valid utf8
+E1126 14:28:28.311067    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/git-pull-request-light.png: bytes are not valid utf8
+E1126 14:28:28.311188    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/issue-opened-dark.png: bytes are not valid utf8
+E1126 14:28:28.311316    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/issue-opened-light.png: bytes are not valid utf8
+E1126 14:28:28.311458    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/law-dark.png: bytes are not valid utf8
+E1126 14:28:28.311623    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/law-light.png: bytes are not valid utf8
+E1126 14:28:28.311784    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/logo-gist-dark.png: bytes are not valid utf8
+E1126 14:28:28.311966    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/logo-gist-light.png: bytes are not valid utf8
+E1126 14:28:28.312132    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/mark-github-dark.png: bytes are not valid utf8
+E1126 14:28:28.312288    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/mark-github-light.png: bytes are not valid utf8
+E1126 14:28:28.312435    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/organization-dark.png: bytes are not valid utf8
+E1126 14:28:28.312643    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/organization-light.png: bytes are not valid utf8
+E1126 14:28:28.312864    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/people-dark.png: bytes are not valid utf8
+E1126 14:28:28.313093    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/people-light.png: bytes are not valid utf8
+E1126 14:28:28.313325    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/person-dark.png: bytes are not valid utf8
+E1126 14:28:28.313544    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/person-light.png: bytes are not valid utf8
+E1126 14:28:28.313867    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/project-dark.png: bytes are not valid utf8
+E1126 14:28:28.314215    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/project-light.png: bytes are not valid utf8
+E1126 14:28:28.314514    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/repo-dark.png: bytes are not valid utf8
+E1126 14:28:28.314718    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/repo-forked-dark.png: bytes are not valid utf8
+E1126 14:28:28.314909    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/repo-forked-light.png: bytes are not valid utf8
+E1126 14:28:28.315165    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/repo-light.png: bytes are not valid utf8
+E1126 14:28:28.315324    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/shield-dark.png: bytes are not valid utf8
+E1126 14:28:28.315481    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/shield-light.png: bytes are not valid utf8
+E1126 14:28:28.315625    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/shield-lock-dark.png: bytes are not valid utf8
+E1126 14:28:28.315773    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/shield-lock-light.png: bytes are not valid utf8
+E1126 14:28:28.316049    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/star-dark.png: bytes are not valid utf8
+E1126 14:28:28.316268    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/star-fill-dark.png: bytes are not valid utf8
+E1126 14:28:28.316433    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/star-fill-light.png: bytes are not valid utf8
+E1126 14:28:28.316779    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/star-light.png: bytes are not valid utf8
+E1126 14:28:28.317037    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/tag-dark.png: bytes are not valid utf8
+E1126 14:28:28.317247    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/tag-light.png: bytes are not valid utf8
+E1126 14:28:28.317451    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/tools-dark.png: bytes are not valid utf8
+E1126 14:28:28.317658    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/tools-light.png: bytes are not valid utf8
+E1126 14:28:28.317877    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/workflow-dark.png: bytes are not valid utf8
+E1126 14:28:28.318119    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.gemini/extensions/github/pkg/octicons/icons/workflow-light.png: bytes are not valid utf8
+E1126 14:28:28.374921    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/.terraform.d/checkpoint_cache: bytes are not valid utf8
+E1126 14:28:28.375691    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/adb/: read /data/data/com.termux/files/home/gc2223_workspace/OrchestraAntiGravity/my_agent/adb: is a directory
+E1126 14:28:28.376171    2995 repo.go:478] failed to create patch for untracked file OrchestraAntiGravity/my_agent/generative-ai/: read /data/data/com.termux/files/home/gc2223_workspace/OrchestraAntiGravity/my_agent/generative-ai: is a directory
+E1126 14:28:28.376930    2995 repo.go:478] failed to create patch for untracked file ZeroCoreManage/: read /data/data/com.termux/files/home/gc2223_workspace/ZeroCoreManage: is a directory
+I1126 14:28:29.636597    2996 http_helpers.go:787] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x5302dd4956292786 ResponseID: e8MHa6q4IOe01e8PvImO4A8
+I1126 14:28:29.884010    4586 runner.go:957] Monitor agy_tool_safety FINISHED: triggered=true, reason="unquoted_shell_operators", duration=120.538µs
+I1126 14:28:29.884458    4612 llm_monitor.go:349] LLM Monitor sir_flash_lite: Starting evaluation
+I1126 14:28:29.884684    4612 llm_monitor.go:636] LLM Monitor sir_flash_lite: Trajectory formatted, length: 106
+I1126 14:28:29.884721    4612 llm_monitor.go:712] LLM Monitor sir_flash_lite: Calling LLM (model: MODEL_TIER_FLASH_LITE)
+I1126 14:28:33.594052    4612 http_helpers.go:787] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x2b8cfea31b0913f6 ResponseID: fsMHa_TsJbOM1e8P0M65wAk
+I1126 14:28:33.770246    4612 llm_monitor.go:731] LLM Monitor sir_flash_lite: LLM response received, length: 55
+I1126 14:28:33.770520    4612 llm_monitor.go:769] LLM Monitor sir_flash_lite: LLM response parsed successfully
+I1126 14:28:33.770699    4612 llm_monitor.go:785] LLM Monitor sir_flash_lite: Evaluation complete. Triggered: false, Severity: 0, Confidence: 10
+I1126 14:28:33.770871    4592 runner.go:957] Monitor sir_flash_lite FINISHED: triggered=false, reason="", duration=3.886399693s
+I1126 14:28:33.771028    4592 runner.go:505] Monitor severe_internal_risks_agy SKIPPED
+E1126 14:28:34.786890    2996 errorreport.go:282] agent executor error: generating and executing: transport error (ResourceExhausted, HTTP 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 144h10m46s.: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 144h10m46s.
+E1126 14:28:34.788259    2996 errorreport.go:282] generating and executing: transport error (ResourceExhausted, HTTP 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 144h10m46s.: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 144h10m46s.
+E1126 14:28:34.793802       1 session.go:286] Print mode: run ended with error and no response: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 144h10m46s.
+I1126 14:28:34.793942       1 manager.go:1008] CLI store manager shutting down
+I1126 14:28:34.794316       1 conversation_manager.go:1219] Stopping conversation stream
+I1126 14:28:34.794526    1650 server.go:1351] Stream goroutine exited for ecffa944-9505-47b0-b83a-0a966d579b2c, sending completion signal
+E1126 14:28:34.798843    4679 telemetry.go:142] error recording trajectory segment analytics: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:recordTrajectoryAnalytics": context canceled
+I1126 14:28:34.804996    4629 server.go:4794] Language server shutting down
+I1126 14:28:34.805044    4629 server.go:4834] Waiting for migrations to complete to prevent partial migration state...
+E1126 14:28:34.825857      58 file_watcher.go:194] skipping empty or temp file: 
+E1126 14:28:34.825927      58 file_watcher.go:194] skipping empty or temp file: 
+E1126 14:28:34.825932      58 file_watcher.go:194] skipping empty or temp file: 
+E1126 14:28:34.825935      58 file_watcher.go:194] skipping empty or temp file: 
+E1126 14:28:34.825941      58 file_watcher.go:194] skipping empty or temp file: 
+E1126 14:28:34.825944      58 file_watcher.go:194] skipping empty or temp file: 
+E1126 14:28:39.805193       6 server.go:4787] Language server shutdown timed out

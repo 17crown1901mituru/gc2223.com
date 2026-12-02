@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gc2223 Admin</string>
+    <string name="admin_biometric_title">管理者コンソール 生体・端末認証</string>
+    <string name="admin_biometric_subtitle">自ドメインメール・運用コンソールへのロックを解除します</string>
+</resources>

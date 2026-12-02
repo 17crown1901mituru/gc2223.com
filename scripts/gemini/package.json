@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-gemini-interactions",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:interaction": "node test_interactions.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1"
+  }
+}
