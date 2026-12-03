@@ -91,6 +91,7 @@ import com.example.admin.model.SiteEditorMode
 import com.example.admin.model.SiteGlobals
 import com.example.admin.model.SitePage
 import com.example.admin.model.SiteThemePreset
+import com.example.admin.model.WhitelistEntry
 
 @Composable
 fun AdminLockScreen(
@@ -235,6 +236,9 @@ fun AdminHubScreen(
     onRefreshOverview: () -> Unit,
     onCheckCloudflareTunnelsLive: () -> Unit,
     onDecideRegistration: (account: String, action: String) -> Unit,
+    onUpsertWhitelistEntry: (email: String, linkedAccountsCsv: String, role: String, enabled: Boolean, note: String) -> Unit = { _, _, _, _, _ -> },
+    onToggleWhitelistEntry: (WhitelistEntry) -> Unit = {},
+    onDeleteWhitelistEntry: (String) -> Unit = {},
     onSaveCredentials: (AdminCredentials) -> Unit,
     onResetPasscodeLock: () -> Unit,
     onSelectSiteHost: (String) -> Unit = {},
@@ -395,6 +399,9 @@ fun AdminHubScreen(
                                 onRefreshOverview = onRefreshOverview,
                                 onCheckCloudflareTunnelsLive = onCheckCloudflareTunnelsLive,
                                 onDecideRegistration = onDecideRegistration,
+                                onUpsertWhitelistEntry = onUpsertWhitelistEntry,
+                                onToggleWhitelistEntry = onToggleWhitelistEntry,
+                                onDeleteWhitelistEntry = onDeleteWhitelistEntry,
                                 onSaveCredentials = onSaveCredentials,
                                 onResetPasscodeLock = onResetPasscodeLock,
                                 onShowMessage = onShowMessage
@@ -434,6 +441,9 @@ fun AdminHubScreen(
                             onRefreshOverview = onRefreshOverview,
                             onCheckCloudflareTunnelsLive = onCheckCloudflareTunnelsLive,
                             onDecideRegistration = onDecideRegistration,
+                            onUpsertWhitelistEntry = onUpsertWhitelistEntry,
+                            onToggleWhitelistEntry = onToggleWhitelistEntry,
+                            onDeleteWhitelistEntry = onDeleteWhitelistEntry,
                             onSaveCredentials = onSaveCredentials,
                             onResetPasscodeLock = onResetPasscodeLock,
                             onShowMessage = onShowMessage
@@ -623,6 +633,9 @@ private fun AdminTabBody(
     onRefreshOverview: () -> Unit,
     onCheckCloudflareTunnelsLive: () -> Unit,
     onDecideRegistration: (String, String) -> Unit,
+    onUpsertWhitelistEntry: (String, String, String, Boolean, String) -> Unit,
+    onToggleWhitelistEntry: (WhitelistEntry) -> Unit,
+    onDeleteWhitelistEntry: (String) -> Unit,
     onSaveCredentials: (AdminCredentials) -> Unit,
     onResetPasscodeLock: () -> Unit,
     onShowMessage: (String) -> Unit
@@ -666,6 +679,9 @@ private fun AdminTabBody(
             onRefreshOverview = onRefreshOverview,
             onCheckCloudflareTunnelsLive = onCheckCloudflareTunnelsLive,
             onDecideRegistration = onDecideRegistration,
+            onUpsertWhitelistEntry = onUpsertWhitelistEntry,
+            onToggleWhitelistEntry = onToggleWhitelistEntry,
+            onDeleteWhitelistEntry = onDeleteWhitelistEntry,
             onShowMessage = onShowMessage
         )
         AdminTab.SETTINGS -> AdminOpsSettingsTab(
@@ -850,10 +866,14 @@ private fun AdminOpsConsoleTab(
     onRefreshOverview: () -> Unit,
     onCheckCloudflareTunnelsLive: () -> Unit,
     onDecideRegistration: (String, String) -> Unit,
+    onUpsertWhitelistEntry: (email: String, linkedAccountsCsv: String, role: String, enabled: Boolean, note: String) -> Unit,
+    onToggleWhitelistEntry: (WhitelistEntry) -> Unit,
+    onDeleteWhitelistEntry: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     val ov = state.overview
+    var showAddWhitelistDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -961,6 +981,96 @@ private fun AdminOpsConsoleTab(
             }
         }
 
+        // Public Whitelist Management (dev.gc2223.com)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("公開ホワイトリスト (dev.gc2223.com)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "登録済みメールアドレスおよび紐づく @gc2223.com アカウントのみ公開",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = { showAddWhitelistDialog = true },
+                enabled = !state.isBusy,
+                modifier = Modifier.height(48.dp).testTag("admin_add_whitelist_button")
+            ) {
+                Text("＋ 追加")
+            }
+        }
+        ov.whitelist.forEach { entry ->
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("admin_whitelist_card_${entry.email}"),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(entry.email, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (entry.role == "admin") "権限: 管理者 (Admin + Dev)" else "権限: 開発者 (Dev限定)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        Surface(
+                            color = if (entry.enabled) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (entry.enabled) "公開中" else "停止",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (entry.linkedAccounts.isNotEmpty()) {
+                        Text(
+                            text = "紐付アカウント: ${entry.linkedAccounts.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (entry.note.isNotBlank()) {
+                        Text(
+                            text = entry.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { onToggleWhitelistEntry(entry) },
+                            enabled = !state.isBusy,
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text(if (entry.enabled) "停止にする" else "有効にする")
+                        }
+                        OutlinedButton(
+                            onClick = { onDeleteWhitelistEntry(entry.email) },
+                            enabled = !state.isBusy,
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("削除")
+                        }
+                    }
+                }
+            }
+        }
+
         // Developer Registration Approvals
         Text("開発者登録承認キュー (dev.gc2223.com)", style = MaterialTheme.typography.titleMedium)
         if (ov.registrations.isEmpty()) {
@@ -1020,6 +1130,74 @@ private fun AdminOpsConsoleTab(
                 }
             }
         }
+    }
+
+    if (showAddWhitelistDialog) {
+        var emailInput by remember { mutableStateOf("") }
+        var linkedInput by remember { mutableStateOf("") }
+        var roleInput by remember { mutableStateOf("dev") }
+        var noteInput by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddWhitelistDialog = false },
+            title = { Text("ホワイトリストにアカウント追加") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "ここで追加したメールアドレスと紐づく @gc2223.com アカウントに dev.gc2223.com が公開されます。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it },
+                        label = { Text("許可メールアドレス *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_whitelist_email_input")
+                    )
+                    OutlinedTextField(
+                        value = linkedInput,
+                        onValueChange = { linkedInput = it },
+                        label = { Text("紐づく @gc2223.com (カンマ区切り・任意)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = roleInput == "dev",
+                            onClick = { roleInput = "dev" },
+                            label = { Text("開発者 (Dev)") }
+                        )
+                        FilterChip(
+                            selected = roleInput == "admin",
+                            onClick = { roleInput = "admin" },
+                            label = { Text("管理者 (Admin)") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { noteInput = it },
+                        label = { Text("メモ (任意)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpsertWhitelistEntry(emailInput, linkedInput, roleInput, true, noteInput)
+                        showAddWhitelistDialog = false
+                    },
+                    modifier = Modifier.testTag("admin_whitelist_save_confirm")
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddWhitelistDialog = false }) { Text("閉じる") }
+            }
+        )
     }
 }
 

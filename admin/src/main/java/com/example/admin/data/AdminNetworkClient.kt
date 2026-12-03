@@ -14,6 +14,7 @@ import com.example.admin.model.SiteGlobals
 import com.example.admin.model.SitePage
 import com.example.admin.model.SiteThemePreset
 import com.example.admin.model.TunnelInfo
+import com.example.admin.model.WhitelistEntry
 import com.example.admin.model.buildSiteFoldersFromPages
 import com.example.admin.model.buildSiteHostsFromPages
 import com.example.admin.model.normalizeSiteHost
@@ -106,6 +107,90 @@ class AdminNetworkClient(
                 }
                 val regObj = JSONObject(raw).getJSONObject("registration")
                 parseRegistrationRecord(regObj)
+            }
+        }
+    }
+
+    suspend fun fetchWhitelist(
+        baseUrl: String,
+        adminBearerToken: String
+    ): Result<List<WhitelistEntry>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val req = Request.Builder()
+                .url("$base/v1/admin/whitelist")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("ホワイトリスト取得失敗 HTTP ${resp.code}: $msg")
+                }
+                parseWhitelistArray(JSONObject(raw).optJSONArray("whitelist"))
+            }
+        }
+    }
+
+    suspend fun upsertWhitelistEntry(
+        baseUrl: String,
+        adminBearerToken: String,
+        entry: WhitelistEntry
+    ): Result<List<WhitelistEntry>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val bodyJson = JSONObject().apply {
+                put("email", entry.email.trim().lowercase())
+                put("role", if (entry.role.equals("admin", ignoreCase = true)) "admin" else "dev")
+                put("enabled", entry.enabled)
+                put("linkedAccounts", JSONArray().apply {
+                    entry.linkedAccounts.forEach { put(it.trim().lowercase()) }
+                })
+                put("note", entry.note.trim())
+            }.toString()
+            val req = Request.Builder()
+                .url("$base/v1/admin/whitelist")
+                .header("Authorization", "Bearer $token")
+                .post(bodyJson.toRequestBody(JSON_MEDIA))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("ホワイトリスト保存失敗 HTTP ${resp.code}: $msg")
+                }
+                parseWhitelistArray(JSONObject(raw).optJSONArray("whitelist"))
+            }
+        }
+    }
+
+    suspend fun deleteWhitelistEntry(
+        baseUrl: String,
+        adminBearerToken: String,
+        email: String
+    ): Result<List<WhitelistEntry>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val encodedEmail = java.net.URLEncoder.encode(email.trim().lowercase(), "UTF-8")
+            val req = Request.Builder()
+                .url("$base/v1/admin/whitelist?email=$encodedEmail")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("ホワイトリスト削除失敗 HTTP ${resp.code}: $msg")
+                }
+                parseWhitelistArray(JSONObject(raw).optJSONArray("whitelist"))
             }
         }
     }
@@ -359,6 +444,13 @@ class AdminNetworkClient(
             AdminDefaults.KNOWN_PUBLIC_TUNNELS
         }
 
+        val wlArr = json.optJSONArray("whitelist")
+        val whitelist = if (wlArr != null) {
+            parseWhitelistArray(wlArr)
+        } else {
+            AdminDefaults.DEFAULT_WHITELIST_ENTRIES
+        }
+
         return AdminOverview(
             edgeOk = edge.optBoolean("ok", true),
             edgeMode = edge.optString("mode", "stateless-mcp-zero-pii"),
@@ -370,8 +462,35 @@ class AdminNetworkClient(
             mailKvBound = bindings.optBoolean("mailKvBound", false),
             mailboxes = mailboxes,
             registrations = registrations,
+            whitelist = whitelist,
             tunnels = tunnels
         )
+    }
+
+    private fun parseWhitelistArray(arr: JSONArray?): List<WhitelistEntry> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val linkedArr = o.optJSONArray("linkedAccounts") ?: JSONArray()
+                val linked = buildList {
+                    for (j in 0 until linkedArr.length()) {
+                        val acc = linkedArr.optString(j).trim().lowercase()
+                        if (acc.isNotEmpty()) add(acc)
+                    }
+                }
+                add(
+                    WhitelistEntry(
+                        email = o.optString("email").trim().lowercase(),
+                        role = o.optString("role", "dev"),
+                        enabled = o.optBoolean("enabled", true),
+                        linkedAccounts = linked,
+                        note = o.optString("note", ""),
+                        updatedAt = o.optString("updatedAt", "")
+                    )
+                )
+            }
+        }
     }
 
     data class SiteTreeSyncResult(

@@ -296,5 +296,79 @@ class AdminConsoleUnitTest {
         val remaining = client.deleteSitePage("https://dev.gc2223.com", "adm-key", "/campaign/2026/winter", "lp.gc2223.com").getOrThrow()
         assertTrue(remaining.isEmpty())
     }
+
+    @Test
+    fun whitelist_defaultsToTwoSeededOwners_andSyncsWithAdminApi() = runTest {
+        val defaultEmails = AdminDefaults.DEFAULT_WHITELIST_ENTRIES.map { it.email }
+        assertEquals(listOf("gc2223.com@gmail.com", "17crown2223@gmail.com"), defaultEmails)
+        assertTrue(AdminDefaults.DEFAULT_WHITELIST_ENTRIES.all { it.enabled && it.role == "admin" })
+
+        val fakeClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val body = when {
+                    req.method == "GET" && req.url.encodedPath == "/v1/admin/overview" -> """
+                        {
+                          "ok": true,
+                          "edge": { "ok": true, "mode": "stateless-mcp-zero-pii", "host": "dev.gc2223.com", "zeroPii": true },
+                          "bindings": { "adminConfigured": true },
+                          "whitelist": [
+                            { "email": "gc2223.com@gmail.com", "role": "admin", "enabled": true, "linkedAccounts": ["gc2223-com@gc2223.com"] },
+                            { "email": "17crown2223@gmail.com", "role": "admin", "enabled": true, "linkedAccounts": ["17crown2223@gc2223.com"] }
+                          ]
+                        }
+                    """.trimIndent()
+                    req.method == "POST" && req.url.encodedPath == "/v1/admin/whitelist" -> """
+                        {
+                          "ok": true,
+                          "whitelist": [
+                            { "email": "gc2223.com@gmail.com", "role": "admin", "enabled": true, "linkedAccounts": ["gc2223-com@gc2223.com"] },
+                            { "email": "17crown2223@gmail.com", "role": "admin", "enabled": true, "linkedAccounts": ["17crown2223@gc2223.com"] },
+                            { "email": "partner@example.com", "role": "dev", "enabled": true, "linkedAccounts": ["partner@gc2223.com"], "note": "協力枠" }
+                          ]
+                        }
+                    """.trimIndent()
+                    req.method == "DELETE" && req.url.encodedPath == "/v1/admin/whitelist" -> """
+                        {
+                          "ok": true,
+                          "whitelist": [
+                            { "email": "gc2223.com@gmail.com", "role": "admin", "enabled": true, "linkedAccounts": ["gc2223-com@gc2223.com"] },
+                            { "email": "17crown2223@gmail.com", "role": "admin", "enabled": true, "linkedAccounts": ["17crown2223@gc2223.com"] }
+                          ]
+                        }
+                    """.trimIndent()
+                    else -> """{"ok": false}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val client = AdminNetworkClient(fakeClient)
+        val ov = client.fetchOverview("https://dev.gc2223.com", "adm-key").getOrThrow()
+        assertEquals(listOf("gc2223.com@gmail.com", "17crown2223@gmail.com"), ov.whitelist.map { it.email })
+
+        val added = client.upsertWhitelistEntry(
+            "https://dev.gc2223.com",
+            "adm-key",
+            com.example.admin.model.WhitelistEntry(
+                email = "partner@example.com",
+                role = "dev",
+                enabled = true,
+                linkedAccounts = listOf("partner@gc2223.com"),
+                note = "協力枠"
+            )
+        ).getOrThrow()
+        assertEquals(3, added.size)
+        assertTrue(added.any { it.email == "partner@example.com" && it.linkedAccounts.contains("partner@gc2223.com") })
+
+        val afterDelete = client.deleteWhitelistEntry("https://dev.gc2223.com", "adm-key", "partner@example.com").getOrThrow()
+        assertEquals(2, afterDelete.size)
+    }
 }
 

@@ -15,6 +15,7 @@ import com.example.admin.model.SiteEditorMode
 import com.example.admin.model.SiteGlobals
 import com.example.admin.model.SitePage
 import com.example.admin.model.SiteThemePreset
+import com.example.admin.model.WhitelistEntry
 import com.example.admin.model.buildSiteFoldersFromPages
 import com.example.admin.model.buildSiteHostsFromPages
 import com.example.admin.model.normalizeDirectoryAndSlug
@@ -358,6 +359,103 @@ class AdminViewModel(
                         it.copy(
                             isBusy = false,
                             errorBanner = err.localizedMessage ?: "承認状態更新エラー"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun upsertWhitelistEntry(
+        email: String,
+        linkedAccountsCsv: String,
+        role: String,
+        enabled: Boolean = true,
+        note: String = ""
+    ) {
+        val creds = _uiState.value.credentials
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+            _uiState.update { it.copy(errorBanner = "有効なメールアドレスを入力してください") }
+            return
+        }
+        val linkedList = linkedAccountsCsv.split(",")
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && it.endsWith("@gc2223.com") }
+        val entry = WhitelistEntry(
+            email = cleanEmail,
+            role = if (role.equals("admin", ignoreCase = true)) "admin" else "dev",
+            enabled = enabled,
+            linkedAccounts = linkedList,
+            note = note.trim()
+        )
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorBanner = null) }
+            networkClient.upsertWhitelistEntry(creds.devEndpoint, creds.adminBearerToken, entry)
+                .onSuccess { updatedList ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            overview = state.overview.copy(whitelist = updatedList),
+                            statusBanner = "$cleanEmail をホワイトリストに保存しました"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorBanner = err.localizedMessage ?: "ホワイトリスト保存エラー"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun toggleWhitelistEntry(entry: WhitelistEntry) {
+        val creds = _uiState.value.credentials
+        val next = entry.copy(enabled = !entry.enabled)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorBanner = null) }
+            networkClient.upsertWhitelistEntry(creds.devEndpoint, creds.adminBearerToken, next)
+                .onSuccess { updatedList ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            overview = state.overview.copy(whitelist = updatedList),
+                            statusBanner = "${entry.email} を ${if (next.enabled) "有効" else "停止"} に更新しました"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorBanner = err.localizedMessage ?: "ホワイトリスト更新エラー"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deleteWhitelistEntry(email: String) {
+        val creds = _uiState.value.credentials
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorBanner = null) }
+            networkClient.deleteWhitelistEntry(creds.devEndpoint, creds.adminBearerToken, email)
+                .onSuccess { updatedList ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            overview = state.overview.copy(whitelist = updatedList),
+                            statusBanner = "$email をホワイトリストから削除しました"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorBanner = err.localizedMessage ?: "ホワイトリスト削除エラー"
                         )
                     }
                 }

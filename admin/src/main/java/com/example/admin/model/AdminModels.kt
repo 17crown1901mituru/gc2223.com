@@ -132,6 +132,22 @@ object AdminDefaults {
 
     val DEFAULT_SITE_HOSTS = listOf("gc2223.com", "dev.gc2223.com", "lp.gc2223.com")
     val DEFAULT_SITE_FOLDERS = listOf("/services", "/about", "/contact", "/lp")
+    val DEFAULT_WHITELIST_ENTRIES = listOf(
+        WhitelistEntry(
+            email = "gc2223.com@gmail.com",
+            role = "admin",
+            enabled = true,
+            linkedAccounts = listOf("gc2223-com@gc2223.com"),
+            note = "初期設定オーナー (gc2223.com)"
+        ),
+        WhitelistEntry(
+            email = "17crown2223@gmail.com",
+            role = "admin",
+            enabled = true,
+            linkedAccounts = listOf("17crown2223@gc2223.com"),
+            note = "初期設定オーナー (17crown2223)"
+        )
+    )
 
     fun defaultSeedSiteGlobals(): List<SiteGlobals> = listOf(
         SiteGlobals(
@@ -387,6 +403,15 @@ data class RegistrationRecord(
     val updatedAt: String = ""
 )
 
+data class WhitelistEntry(
+    val email: String,
+    val role: String = "dev",
+    val enabled: Boolean = true,
+    val linkedAccounts: List<String> = emptyList(),
+    val note: String = "",
+    val updatedAt: String = ""
+)
+
 data class AdminOverview(
     val edgeOk: Boolean = false,
     val edgeMode: String = "",
@@ -398,6 +423,7 @@ data class AdminOverview(
     val mailKvBound: Boolean = false,
     val mailboxes: List<AdminMailboxSummary> = emptyList(),
     val registrations: List<RegistrationRecord> = emptyList(),
+    val whitelist: List<WhitelistEntry> = AdminDefaults.DEFAULT_WHITELIST_ENTRIES,
     val tunnels: List<TunnelInfo> = AdminDefaults.KNOWN_PUBLIC_TUNNELS
 )
 

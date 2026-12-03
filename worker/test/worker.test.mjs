@@ -13,6 +13,7 @@ import workerModule, {
   OFFICIAL_BEST_PRACTICE_SOURCES,
   evaluateBestPracticeConformance,
   selectRecommendedCapabilities,
+  signPayloadToken,
 } from "../src/worker.js";
 
 function makeUnsignedTestJwt(payloadObj) {
@@ -258,23 +259,39 @@ test("gc2223.com serves Mitsuru Denki quote form LP and sends quote to MITSURU-D
   assert.deepEqual(sentRecipients, ["MITSURU-DENKI@gc2223.com"]);
 });
 
-test("dev.gc2223.com registration sends dev@gc2223.com approval links, approves @gc2223.com account, and serves Mail API", async () => {
-  const devRes = await handleRequest(new Request("https://dev.gc2223.com/"));
-  assert.equal(devRes.status, 200);
-  const devHtml = await devRes.text();
-  assert.ok(devHtml.includes("AntiGravityHUB ソリューション"));
-  assert.ok(devHtml.includes("Google Connect"));
-  assert.ok(devHtml.includes("GitHub Connect"));
-  assert.ok(devHtml.includes("Cloudflare Connect"));
-  assert.ok(devHtml.includes("Facebook Connect"));
+test("dev.gc2223.com registration enforces whitelist, sends dev@gc2223.com approval links, approves @gc2223.com account, and serves Mail API", async () => {
+  // Unauthenticated browser visit returns 401 whitelist gate
+  const lockedRes = await handleRequest(new Request("https://dev.gc2223.com/"));
+  assert.equal(lockedRes.status, 401);
+  const lockedHtml = await lockedRes.text();
+  assert.ok(lockedHtml.includes("dev.gc2223.com 認証ゲート"));
+  assert.ok(lockedHtml.includes("gc2223.com@gmail.com"));
+  assert.ok(lockedHtml.includes("17crown2223@gmail.com"));
 
   const env = { APPROVAL_HMAC_SECRET: "test-hmac-secret-key" };
+
+  // Non-whitelisted email is rejected fail-closed with 403
+  const blockedRegRes = await handleRequest(
+    new Request("https://dev.gc2223.com/api/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "outsider@example.com",
+        provider: "github",
+        desiredHandle: "outsider",
+      }),
+    }),
+    env
+  );
+  assert.equal(blockedRegRes.status, 403);
+
+  // Whitelisted 17crown2223@gmail.com can register & receive approval code
   const regRes = await handleRequest(
     new Request("https://dev.gc2223.com/api/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        email: "mitsuru.dev@example.com",
+        email: "17crown2223@gmail.com",
         provider: "github",
         desiredHandle: "mitsuru",
       }),
@@ -307,12 +324,27 @@ test("dev.gc2223.com registration sends dev@gc2223.com approval links, approves 
   assert.equal(verified.requiresPasswordSetup, true);
   assert.equal(verified.requiresTwoFactorSetup, true);
 
-  // Direct approve HTML starts APK download automatically
+  // Direct approve HTML starts APK download automatically & sets dev_session cookie
   const approveHtmlRes = await handleRequest(new Request(reg.approveUrl), env);
   assert.equal(approveHtmlRes.status, 200);
+  assert.ok((approveHtmlRes.headers.get("Set-Cookie") || "").includes("dev_session="));
   const approveHtml = await approveHtmlRes.text();
   assert.ok(approveHtml.includes("AntiGravityHub.apk"));
   assert.ok(approveHtml.includes("mitsuru@gc2223.com"));
+
+  // Authenticated dev_session cookie unlocks dev.gc2223.com portal
+  const rawCookie = (approveHtmlRes.headers.get("Set-Cookie") || "").split(";")[0];
+  const devRes = await handleRequest(
+    new Request("https://dev.gc2223.com/", { headers: { Cookie: rawCookie } }),
+    env
+  );
+  assert.equal(devRes.status, 200);
+  const devHtml = await devRes.text();
+  assert.ok(devHtml.includes("AntiGravityHUB ソリューション"));
+  assert.ok(devHtml.includes("Google Connect"));
+  assert.ok(devHtml.includes("GitHub Connect"));
+  assert.ok(devHtml.includes("Cloudflare Connect"));
+  assert.ok(devHtml.includes("Facebook Connect"));
 
   // Mail Client API reads MITSURU-DENKI@gc2223.com and replies manually
   const inboxRes = await handleRequest(
@@ -377,11 +409,40 @@ test("dev.gc2223.com/terminal serves streamlined 3-tab developer WebTerminal and
   assert.equal(redirectRes.status, 302);
   assert.equal(redirectRes.headers.get("Location"), "https://dev.gc2223.com/terminal");
 
-  const devPortalRes = await handleRequest(new Request("https://dev.gc2223.com/"));
+  const env = { APPROVAL_HMAC_SECRET: "test-hmac-secret-key" };
+
+  // Unauthenticated dev.gc2223.com/terminal fails closed with 401
+  const lockedTermRes = await handleRequest(new Request("https://dev.gc2223.com/terminal"), env);
+  assert.equal(lockedTermRes.status, 401);
+
+  // Whitelisted registration + approval yields dev_session cookie & linked @gc2223.com token
+  const regRes = await handleRequest(
+    new Request("https://dev.gc2223.com/api/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "gc2223.com@gmail.com", desiredHandle: "webterm" }),
+    }),
+    env
+  );
+  const reg = await regRes.json();
+  const approveRes = await handleRequest(new Request(reg.approveUrl), env);
+  const approveHtml = await approveRes.text();
+  assert.ok(approveHtml.includes("/terminal#account=webterm%40gc2223.com&amp;token="));
+  assert.equal(approveHtml.includes("/terminal?token="), false);
+  const devCookie = (approveRes.headers.get("Set-Cookie") || "").split(";")[0];
+
+  const devPortalRes = await handleRequest(
+    new Request("https://dev.gc2223.com/", { headers: { Cookie: devCookie } }),
+    env
+  );
+  assert.equal(devPortalRes.status, 200);
   const devPortalHtml = await devPortalRes.text();
   assert.ok(devPortalHtml.includes('href="/terminal"'));
 
-  const termRes = await handleRequest(new Request("https://dev.gc2223.com/terminal"));
+  const termRes = await handleRequest(
+    new Request("https://dev.gc2223.com/terminal", { headers: { Cookie: devCookie } }),
+    env
+  );
   assert.equal(termRes.status, 200);
   const termHtml = await termRes.text();
   assert.ok(termHtml.includes("AntiGravityHUB WebTerminal"));
@@ -402,21 +463,6 @@ test("dev.gc2223.com/terminal serves streamlined 3-tab developer WebTerminal and
   const termScriptMatch = termHtml.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(termScriptMatch);
   new vm.Script(termScriptMatch[1]);
-
-  const env = { APPROVAL_HMAC_SECRET: "test-hmac-secret-key" };
-  const regRes = await handleRequest(
-    new Request("https://dev.gc2223.com/api/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "webterm@example.com", desiredHandle: "webterm" }),
-    }),
-    env
-  );
-  const reg = await regRes.json();
-  const approveRes = await handleRequest(new Request(reg.approveUrl), env);
-  const approveHtml = await approveRes.text();
-  assert.ok(approveHtml.includes("/terminal#account=webterm%40gc2223.com&amp;token="));
-  assert.equal(approveHtml.includes("/terminal?token="), false);
 });
 
 test("/admin serves 3-tab Web Console and /v1/admin/* fails closed unless ADMIN_API_KEY Bearer is verified", async () => {
@@ -446,12 +492,31 @@ test("/admin serves 3-tab Web Console and /v1/admin/* fails closed unless ADMIN_
   const unauthRes = await handleRequest(new Request("https://dev.gc2223.com/v1/admin/overview"), env);
   assert.equal(unauthRes.status, 401);
 
-  // Ordinary developer @gc2223.com token must fail closed with 403
+  // Ordinary developer @gc2223.com token (even if whitelisted as 'dev' role) must fail closed with 403 on /v1/admin/*
+  const devRoleToken = await signPayloadToken(
+    {
+      kind: "gc2223-account",
+      account: "dev-only@gc2223.com",
+      sourceEmail: "dev-only@example.com",
+      role: "dev",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    },
+    env
+  );
+  const nonAdminRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/overview", {
+      headers: { "X-Account-Token": devRoleToken },
+    }),
+    env
+  );
+  assert.equal(nonAdminRes.status, 403);
+
+  // Whitelisted gc2223.com@gmail.com account registration + approval works
   const regRes = await handleRequest(
     new Request("https://dev.gc2223.com/api/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "devuser@example.com", desiredHandle: "devuser", provider: "google" }),
+      body: JSON.stringify({ email: "gc2223.com@gmail.com", desiredHandle: "devuser", provider: "google" }),
     }),
     env
   );
@@ -464,14 +529,7 @@ test("/admin serves 3-tab Web Console and /v1/admin/* fails closed unless ADMIN_
     }),
     env
   );
-  const verified = await verifyRes.json();
-  const nonAdminRes = await handleRequest(
-    new Request("https://dev.gc2223.com/v1/admin/overview", {
-      headers: { "X-Account-Token": verified.accountToken },
-    }),
-    env
-  );
-  assert.equal(nonAdminRes.status, 403);
+  assert.equal(verifyRes.status, 200);
 
   // Valid ADMIN_API_KEY returns overview with 3 public Tunnel UUIDs and no TunnelSecret
   const adminRes = await handleRequest(
@@ -733,11 +791,12 @@ test("Revoked @gc2223.com account token is rejected with 403 across /v1/chat, /v
     new Request("https://dev.gc2223.com/api/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "revoke-me@example.com", desiredHandle: "revokeme" }),
+      body: JSON.stringify({ email: "17crown2223@gmail.com", desiredHandle: "revokeme" }),
     }),
     env
   );
   const reg = await regRes.json();
+  assert.equal(regRes.status, 200);
   const verifyRes = await handleRequest(
     new Request("https://dev.gc2223.com/api/verify", {
       method: "POST",
@@ -1555,8 +1614,10 @@ test("CLI/SDK-first orchestration exposes gh/wrangler presets, cli_sdk_dispatch 
   assert.ok(caps.skills.includes("official-cli-sdk-runtime"));
   assert.ok(caps.mcpTools.includes("cli_sdk_dispatch"));
 
-  // 4. WebTerminal documents ag gh / ag cf without [tok] token argument
-  const termHtml = await (await handleRequest(new Request("https://dev.gc2223.com/terminal"))).text();
+  // 4. WebTerminal documents ag gh / ag cf without [tok] token argument (authenticated via Bearer)
+  const termHtml = await (
+    await handleRequest(new Request("https://dev.gc2223.com/terminal", { headers }), env)
+  ).text();
   assert.ok(termHtml.includes("ag cf [whoami|deploy|sdk]"));
   assert.equal(termHtml.includes("ag gh <owner/repo> <workflow.yml> [tok]"), false);
 });
@@ -1875,3 +1936,173 @@ test("Multi-subdomain nested paths, text/script embeds, and site-wide global ele
   );
   assert.equal(delRes.status, 200);
 });
+
+test("Admin Portal whitelist defaults to gc2223.com@gmail.com + 17crown2223@gmail.com and strictly gates dev.gc2223.com + linked accounts", async () => {
+  const kvMap = new Map();
+  const mockKv = {
+    async get(k) {
+      return kvMap.has(k) ? kvMap.get(k) : null;
+    },
+    async put(k, v) {
+      kvMap.set(k, String(v));
+    },
+  };
+  const env = {
+    APPROVAL_HMAC_SECRET: "test-whitelist-secret",
+    ADMIN_API_KEY: "admin-key-whitelist-1",
+    MAIL_KV: mockKv,
+  };
+
+  const makeJwt = (email, sub) => {
+    const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({
+        sub,
+        email,
+        iss: "https://accounts.google.com",
+        exp: Math.floor(Date.now() / 1000) + 600,
+      })
+    ).toString("base64url");
+    return `${header}.${payload}.sig`;
+  };
+
+  const owner1Jwt = makeJwt("gc2223.com@gmail.com", "sub-owner-1");
+  const owner2Jwt = makeJwt("17crown2223@gmail.com", "sub-owner-2");
+  const outsiderJwt = makeJwt("stranger@example.com", "sub-outsider");
+
+  // 1. Both default owners unlock Admin Portal & dev.gc2223.com; outsider is blocked
+  for (const [label, jwt] of [
+    ["gc2223.com@gmail.com", owner1Jwt],
+    ["17crown2223@gmail.com", owner2Jwt],
+  ]) {
+    const admRes = await handleRequest(
+      new Request("https://dev.gc2223.com/v1/admin/overview", {
+        headers: { "X-Google-Id-Token": jwt },
+      }),
+      env
+    );
+    assert.equal(admRes.status, 200, `${label} should unlock Admin overview`);
+    const admJson = await admRes.json();
+    assert.equal(admJson.whitelist.length, 2);
+    assert.ok(admJson.whitelist.some((w) => w.email === "gc2223.com@gmail.com" && w.enabled));
+    assert.ok(admJson.whitelist.some((w) => w.email === "17crown2223@gmail.com" && w.enabled));
+
+    const devSessionRes = await handleRequest(
+      new Request("https://dev.gc2223.com/v1/dev/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "test" },
+        body: JSON.stringify({ token: jwt }),
+      }),
+      env
+    );
+    assert.equal(devSessionRes.status, 200);
+    const cookie = (devSessionRes.headers.get("Set-Cookie") || "").split(";")[0];
+    assert.ok(cookie.startsWith("dev_session="));
+
+    const portalRes = await handleRequest(
+      new Request("https://dev.gc2223.com/", { headers: { Cookie: cookie } }),
+      env
+    );
+    assert.equal(portalRes.status, 200);
+  }
+
+  const outsiderPortalRes = await handleRequest(
+    new Request("https://dev.gc2223.com/", { headers: { "X-Google-Id-Token": outsiderJwt } }),
+    env
+  );
+  assert.equal(outsiderPortalRes.status, 401);
+
+  // 2. dev.gc2223.com custom page is hidden even via /site/...?host=dev.gc2223.com unless whitelisted
+  await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/pages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer admin-key-whitelist-1" },
+      body: JSON.stringify({
+        host: "dev.gc2223.com",
+        path: "/internal/notes",
+        title: "社内開発メモ",
+        published: true,
+        rawSource: "<p>Confidential Dev Note</p>",
+      }),
+    }),
+    env
+  );
+  const blockedCrossHost = await handleRequest(
+    new Request("https://gc2223.com/site/internal/notes?host=dev.gc2223.com"),
+    env
+  );
+  assert.equal(blockedCrossHost.status, 401);
+
+  const allowedCrossHost = await handleRequest(
+    new Request("https://gc2223.com/site/internal/notes?host=dev.gc2223.com", {
+      headers: { "X-Google-Id-Token": owner2Jwt },
+    }),
+    env
+  );
+  assert.equal(allowedCrossHost.status, 200);
+  assert.ok((await allowedCrossHost.text()).includes("Confidential Dev Note"));
+
+  // 3. Admin Portal adds partner@example.com with linked @gc2223.com handle -> allowed on dev.gc2223.com, blocked on /v1/admin/*
+  const addPartnerRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/whitelist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Google-Id-Token": owner2Jwt },
+      body: JSON.stringify({
+        email: "partner@example.com",
+        role: "dev",
+        enabled: true,
+        linkedAccounts: ["partner-sub@gc2223.com"],
+        note: "外部協力エンジニア",
+      }),
+    }),
+    env
+  );
+  assert.equal(addPartnerRes.status, 200);
+
+  const partnerToken = await signPayloadToken(
+    {
+      kind: "gc2223-account",
+      account: "partner-sub@gc2223.com",
+      sourceEmail: "partner@example.com",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    },
+    env
+  );
+  const partnerDevRes = await handleRequest(
+    new Request("https://dev.gc2223.com/", { headers: { "X-Account-Token": partnerToken } }),
+    env
+  );
+  assert.equal(partnerDevRes.status, 200);
+  const partnerAdminRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/overview", { headers: { "X-Account-Token": partnerToken } }),
+    env
+  );
+  assert.equal(partnerAdminRes.status, 403);
+
+  // 4. Disabling partner@example.com immediately blocks linked account token on dev.gc2223.com
+  const disableRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/whitelist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer admin-key-whitelist-1" },
+      body: JSON.stringify({ email: "partner@example.com", enabled: false }),
+    }),
+    env
+  );
+  assert.equal(disableRes.status, 200);
+  const partnerBlockedAfterDisable = await handleRequest(
+    new Request("https://dev.gc2223.com/", { headers: { "X-Account-Token": partnerToken } }),
+    env
+  );
+  assert.equal(partnerBlockedAfterDisable.status, 401);
+
+  // 5. Removing partner succeeds, while trying to remove last enabled admin fails with 400
+  const delPartnerRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/whitelist?email=partner%40example.com", {
+      method: "DELETE",
+      headers: { Authorization: "Bearer admin-key-whitelist-1" },
+    }),
+    env
+  );
+  assert.equal(delPartnerRes.status, 200);
+});
+

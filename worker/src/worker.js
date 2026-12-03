@@ -29,6 +29,27 @@ const EPHEMERAL_MAILBOX_STORE = new Map();
 const EPHEMERAL_APPROVAL_RECORDS = new Map();
 const EPHEMERAL_REGISTRATIONS = new Map();
 const EPHEMERAL_CUSTOM_INBOXES = new Set([DEFAULT_MITSURU_INBOX, DEFAULT_DEV_SENDER]);
+const DEV_WHITELIST_KV_KEY = "admin:dev-whitelist:v1";
+const DEV_SESSION_COOKIE_NAME = "dev_session";
+const DEFAULT_DEV_WHITELIST = Object.freeze([
+  {
+    email: "gc2223.com@gmail.com",
+    role: "admin",
+    enabled: true,
+    linkedAccounts: ["gc2223-com@gc2223.com"],
+    note: "初期設定アカウント (gc2223.com)",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  },
+  {
+    email: "17crown2223@gmail.com",
+    role: "admin",
+    enabled: true,
+    linkedAccounts: ["17crown2223@gc2223.com"],
+    note: "初期設定アカウント (17crown2223)",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  },
+]);
+const EPHEMERAL_DEV_WHITELIST_STATE = { list: null };
 
 const CLOUDFLARE_ACCOUNT_ID_PUBLIC = "3e877e6b21aadb5d208212e13e63b7bb";
 const KNOWN_CLOUDFLARE_TUNNELS = Object.freeze([
@@ -869,6 +890,363 @@ async function isAccountRevoked(env, account) {
   return false;
 }
 
+function hydrateDevWhitelistEntry(raw) {
+  const email = String(raw?.email || "").trim().toLowerCase();
+  if (!EMAIL_REGEX.test(email)) return null;
+  const role = String(raw?.role || "dev").trim().toLowerCase() === "admin" ? "admin" : "dev";
+  const enabled = raw?.enabled !== false;
+  const linkedSet = new Set();
+  const rawLinked = Array.isArray(raw?.linkedAccounts)
+    ? raw.linkedAccounts
+    : typeof raw?.linkedAccounts === "string"
+      ? raw.linkedAccounts.split(",")
+      : [];
+  for (const acc of rawLinked) {
+    const clean = normalizeMailboxAddress(acc);
+    if (clean && clean.endsWith("@gc2223.com")) {
+      linkedSet.add(clean);
+    }
+  }
+  if (linkedSet.size === 0) {
+    linkedSet.add(deriveGc2223HandleFromEmail(email));
+  }
+  return {
+    email,
+    role,
+    enabled,
+    linkedAccounts: Array.from(linkedSet),
+    note: sandboxUntrustedText(String(raw?.note || ""), 200),
+    updatedAt: String(raw?.updatedAt || new Date().toISOString()),
+  };
+}
+
+function buildSeedDevWhitelist(env = {}) {
+  const byEmail = new Map();
+  for (const entry of DEFAULT_DEV_WHITELIST) {
+    const hydrated = hydrateDevWhitelistEntry(entry);
+    if (hydrated) byEmail.set(hydrated.email, hydrated);
+  }
+  const extraRaw = [env?.ADMIN_EMAIL, env?.DEV_WHITELIST_EMAILS].filter(Boolean).join(",");
+  for (const candidate of extraRaw.split(",")) {
+    const clean = String(candidate || "").trim().toLowerCase();
+    if (!EMAIL_REGEX.test(clean) || byEmail.has(clean)) continue;
+    const hydrated = hydrateDevWhitelistEntry({
+      email: clean,
+      role: clean === String(env?.ADMIN_EMAIL || "").trim().toLowerCase() ? "admin" : "dev",
+      enabled: true,
+      note: "環境設定シード",
+    });
+    if (hydrated) byEmail.set(hydrated.email, hydrated);
+  }
+  return Array.from(byEmail.values());
+}
+
+export async function loadDevWhitelist(env = {}) {
+  const kv = env?.MAIL_KV || env?.ORCH_KV;
+  if (kv && typeof kv.get === "function") {
+    try {
+      const raw = await kv.get(DEV_WHITELIST_KV_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const clean = parsed.map(hydrateDevWhitelistEntry).filter(Boolean);
+          if (clean.length > 0) return clean;
+        }
+      }
+    } catch {
+      // Fallback to seed below
+    }
+    return buildSeedDevWhitelist(env);
+  }
+  if (Array.isArray(EPHEMERAL_DEV_WHITELIST_STATE.list) && EPHEMERAL_DEV_WHITELIST_STATE.list.length > 0) {
+    return EPHEMERAL_DEV_WHITELIST_STATE.list.map(hydrateDevWhitelistEntry).filter(Boolean);
+  }
+  return buildSeedDevWhitelist(env);
+}
+
+async function saveDevWhitelist(env = {}, list = []) {
+  const clean = list.map(hydrateDevWhitelistEntry).filter(Boolean);
+  const kv = env?.MAIL_KV || env?.ORCH_KV;
+  if (kv && typeof kv.put === "function") {
+    await kv.put(DEV_WHITELIST_KV_KEY, JSON.stringify(clean));
+    return clean;
+  }
+  EPHEMERAL_DEV_WHITELIST_STATE.list = clean;
+  return clean;
+}
+
+async function upsertDevWhitelistEntry(env = {}, rawInput = {}) {
+  const email = String(rawInput.email || "").trim().toLowerCase();
+  if (!EMAIL_REGEX.test(email)) {
+    throw new Error("有効なメールアドレスを入力してください");
+  }
+  const existing = await loadDevWhitelist(env);
+  const idx = existing.findIndex((item) => item.email === email);
+  const prev = idx >= 0 ? existing[idx] : null;
+  const candidate = hydrateDevWhitelistEntry({
+    email,
+    role: rawInput.role !== undefined ? rawInput.role : (prev?.role || "dev"),
+    enabled: rawInput.enabled !== undefined ? rawInput.enabled : (prev?.enabled ?? true),
+    linkedAccounts:
+      rawInput.linkedAccounts !== undefined
+        ? rawInput.linkedAccounts
+        : prev?.linkedAccounts || [deriveGc2223HandleFromEmail(email)],
+    note: rawInput.note !== undefined ? rawInput.note : (prev?.note || ""),
+    updatedAt: new Date().toISOString(),
+  });
+  if (!candidate) {
+    throw new Error("ホワイトリスト項目の形式が不正です");
+  }
+  const next = idx >= 0 ? existing.map((e, i) => (i === idx ? candidate : e)) : [...existing, candidate];
+  if (!next.some((e) => e.enabled && e.role === "admin")) {
+    throw new Error("最低1件の有効な管理者アカウントが必要です");
+  }
+  const saved = await saveDevWhitelist(env, next);
+  return { entry: candidate, whitelist: saved };
+}
+
+async function linkAccountToWhitelistEmail(env = {}, email = "", account = "") {
+  const normEmail = String(email || "").trim().toLowerCase();
+  const normAccount = normalizeMailboxAddress(account);
+  if (!EMAIL_REGEX.test(normEmail) || !normAccount || !normAccount.endsWith("@gc2223.com")) {
+    return;
+  }
+  const existing = await loadDevWhitelist(env);
+  const idx = existing.findIndex((item) => item.email === normEmail);
+  if (idx < 0) return;
+  const target = existing[idx];
+  if (target.linkedAccounts.includes(normAccount)) return;
+  const updated = {
+    ...target,
+    linkedAccounts: [...target.linkedAccounts, normAccount],
+    updatedAt: new Date().toISOString(),
+  };
+  const next = existing.map((e, i) => (i === idx ? updated : e));
+  await saveDevWhitelist(env, next);
+}
+
+async function deleteDevWhitelistEntry(env = {}, rawEmail = "") {
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!email) {
+    return { ok: false, status: 400, error: "email が必要です" };
+  }
+  const existing = await loadDevWhitelist(env);
+  if (!existing.some((e) => e.email === email)) {
+    return { ok: false, status: 404, error: "該当メールアドレスが見つかりません" };
+  }
+  const remaining = existing.filter((e) => e.email !== email);
+  if (!remaining.some((e) => e.enabled && e.role === "admin")) {
+    return { ok: false, status: 400, error: "最後の有効な管理者アカウントは削除できません" };
+  }
+  const saved = await saveDevWhitelist(env, remaining);
+  return { ok: true, deletedEmail: email, whitelist: saved };
+}
+
+async function resolveWhitelistedPrincipal(env = {}, { email = "", account = "", sourceEmail = "" } = {}) {
+  const normEmail = String(email || "").trim().toLowerCase();
+  const normAccount = normalizeMailboxAddress(account);
+  const normSource = String(sourceEmail || "").trim().toLowerCase();
+
+  const [whitelist, registrations] = await Promise.all([
+    loadDevWhitelist(env),
+    listRegistrationRecords(env),
+  ]);
+
+  if (normAccount) {
+    const revRec = registrations.find(
+      (r) => String(r?.candidateAccount || "").toLowerCase() === normAccount && String(r?.status || "").toUpperCase() === "REVOKED"
+    );
+    if (revRec) {
+      return { allowed: false, reason: "revoked-account" };
+    }
+  }
+
+  const activeEntries = whitelist.filter((e) => e.enabled !== false);
+  const findByEmail = (target) => (target ? activeEntries.find((e) => e.email === target) || null : null);
+
+  const directEmailMatch = findByEmail(normEmail);
+  if (directEmailMatch) {
+    return {
+      allowed: true,
+      matchedBy: "email",
+      entry: directEmailMatch,
+      email: directEmailMatch.email,
+      account: normAccount || directEmailMatch.linkedAccounts[0] || deriveGc2223HandleFromEmail(directEmailMatch.email),
+      role: directEmailMatch.role,
+    };
+  }
+
+  const sourceMatch = findByEmail(normSource);
+  if (sourceMatch) {
+    return {
+      allowed: true,
+      matchedBy: "source-email",
+      entry: sourceMatch,
+      email: sourceMatch.email,
+      account: normAccount || sourceMatch.linkedAccounts[0] || deriveGc2223HandleFromEmail(sourceMatch.email),
+      role: sourceMatch.role,
+    };
+  }
+
+  if (normAccount) {
+    const linkedEntry = activeEntries.find(
+      (e) =>
+        (Array.isArray(e.linkedAccounts) && e.linkedAccounts.includes(normAccount)) ||
+        deriveGc2223HandleFromEmail(e.email) === normAccount
+    );
+    if (linkedEntry) {
+      return {
+        allowed: true,
+        matchedBy: "linked-account",
+        entry: linkedEntry,
+        email: linkedEntry.email,
+        account: normAccount,
+        role: linkedEntry.role,
+      };
+    }
+
+    const regForAcc = registrations.find(
+      (r) =>
+        String(r?.candidateAccount || "").toLowerCase() === normAccount &&
+        String(r?.status || "").toUpperCase() !== "REVOKED"
+    );
+    if (regForAcc?.email) {
+      const regEntry = findByEmail(String(regForAcc.email).toLowerCase());
+      if (regEntry) {
+        return {
+          allowed: true,
+          matchedBy: "registration-link",
+          entry: regEntry,
+          email: regEntry.email,
+          account: normAccount,
+          role: regEntry.role,
+        };
+      }
+    }
+  }
+
+  return { allowed: false, reason: "not-whitelisted" };
+}
+
+function parseCookies(request) {
+  const raw = request.headers.get("Cookie") || "";
+  const map = new Map();
+  for (const part of raw.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (name) {
+      try {
+        map.set(name, decodeURIComponent(val));
+      } catch {
+        map.set(name, val);
+      }
+    }
+  }
+  return map;
+}
+
+function buildDevSessionSetCookie(sessionToken, maxAgeSec = 604800) {
+  return `${DEV_SESSION_COOKIE_NAME}=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+}
+
+function buildDevSessionClearCookie() {
+  return `${DEV_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`;
+}
+
+async function authorizeDevPortalRequest(request, env = {}) {
+  const authHeader = (request.headers.get("Authorization") || "").trim();
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const configuredSecrets = [env?.ADMIN_API_KEY, env?.AGENT_BEARER_TOKEN]
+    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .filter(Boolean);
+
+  if (bearer && configuredSecrets.some((sec) => constantTimeEquals(bearer, sec))) {
+    return {
+      ok: true,
+      via: "admin-bearer",
+      role: "admin",
+      email: "gc2223.com@gmail.com",
+      account: "gc2223-com@gc2223.com",
+    };
+  }
+
+  const headerAccountToken =
+    (request.headers.get("X-Account-Token") || "").trim() ||
+    (bearer && bearer.split(".").length === 2 ? bearer : "");
+  if (headerAccountToken) {
+    const verified = await verifyPayloadToken(headerAccountToken, env);
+    if (verified?.account) {
+      const match = await resolveWhitelistedPrincipal(env, {
+        account: verified.account,
+        sourceEmail: verified.sourceEmail || "",
+      });
+      if (match.allowed) {
+        return {
+          ok: true,
+          via: "account-token",
+          role: match.role,
+          email: match.email,
+          account: match.account,
+        };
+      }
+      return { ok: false, status: 403, reason: "ホワイトリスト未登録または無効化されたアカウントです" };
+    }
+  }
+
+  const caller = await validateCallerHeadersInMemory(request, env);
+  if (caller.ok && caller.tokenVerified) {
+    if (caller.authLevel === "github-actions-oidc") {
+      return {
+        ok: true,
+        via: "github-oidc",
+        role: "admin",
+        email: "gh-oidc@gc2223.com",
+        account: caller.virtualAlias,
+      };
+    }
+    if (caller.email) {
+      const match = await resolveWhitelistedPrincipal(env, { email: caller.email });
+      if (match.allowed) {
+        return {
+          ok: true,
+          via: "google-sso",
+          role: match.role,
+          email: match.email,
+          account: match.account,
+        };
+      }
+      return { ok: false, status: 403, reason: `${caller.email} はホワイトリストに登録されていません` };
+    }
+  }
+
+  const cookies = parseCookies(request);
+  const cookieToken = cookies.get(DEV_SESSION_COOKIE_NAME) || "";
+  if (cookieToken) {
+    const session = await verifyPayloadToken(cookieToken, env);
+    if (session?.kind === "dev-session") {
+      const match = await resolveWhitelistedPrincipal(env, {
+        email: session.email || "",
+        account: session.account || "",
+        sourceEmail: session.sourceEmail || "",
+      });
+      if (match.allowed) {
+        return {
+          ok: true,
+          via: "dev-session-cookie",
+          role: match.role,
+          email: match.email,
+          account: match.account,
+        };
+      }
+      return { ok: false, status: 401, reason: "セッションのホワイトリスト資格が無効になりました" };
+    }
+  }
+
+  return { ok: false, status: 401, reason: "dev.gc2223.com はホワイトリスト登録済みアカウント専用です" };
+}
+
 export async function validateCallerHeadersInMemory(
   request,
   env = {},
@@ -1379,9 +1757,137 @@ function renderMitsuruDenkiLandingHtml() {
 </html>`;
 }
 
-function renderDevPortalHtml(connectedProvider = "", prefillEmail = "") {
+function renderDevLockedHtml(url, env = {}, reasonMsg = "") {
+  const hasGoogleOAuth = Boolean(env?.GOOGLE_OAUTH_CLIENT_ID);
+  const googleBtnHtml = hasGoogleOAuth
+    ? `<a class="pbtn" style="margin-bottom:12px;border-color:#22d3ee;background:#083344;color:#a5f3fc;" href="/auth/google">Google アカウントでログイン</a>`
+    : "";
+  const alertHtml = reasonMsg
+    ? `<div class="warn">${escapeHtml(reasonMsg)}</div>`
+    : "";
+  return `<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>dev.gc2223.com｜ホワイトリスト限定アクセス</title>
+  <style>
+    :root { --bg:#060b16; --card:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --border:#1e293b; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Inter","Hiragino Sans",sans-serif; background:radial-gradient(circle at top,#0c223a,#060b16 68%); color:var(--ink); padding:32px 16px; }
+    .wrap { max-width:560px; margin:0 auto; display:grid; gap:18px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:24px; }
+    h1 { margin:0 0 8px; font-size:1.45rem; color:#fff; }
+    h2 { margin:0 0 10px; font-size:1.05rem; color:#fff; }
+    p { margin:0 0 12px; color:var(--muted); line-height:1.6; font-size:.92rem; }
+    .pill { display:inline-block; font-size:.74rem; padding:4px 10px; border-radius:999px; background:#451a03; color:#fde68a; font-weight:700; margin-bottom:10px; }
+    .warn { padding:11px 13px; border-radius:10px; background:#450a0a; border:1px solid #991b1b; color:#fecaca; font-size:.86rem; margin-bottom:12px; }
+    .okbox { padding:11px 13px; border-radius:10px; background:#064e3b; color:#a7f3d0; font-size:.86rem; margin-top:12px; display:none; }
+    label { display:block; font-size:.82rem; font-weight:600; margin:10px 0 6px; color:#cbd5e1; }
+    input { width:100%; padding:10px 12px; border-radius:10px; border:1px solid #334155; background:#020617; color:#fff; font-size:.95rem; }
+    button.primary { width:100%; margin-top:14px; padding:12px; border:0; border-radius:12px; background:linear-gradient(90deg,#06b6d4,#10b981); color:#042f2e; font-weight:800; font-size:.95rem; cursor:pointer; }
+    .pbtn { display:flex; align-items:center; justify-content:center; padding:11px 12px; border-radius:12px; border:1px solid #334155; background:#0f172a; color:#f8fafc; text-decoration:none; font-weight:700; font-size:.9rem; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="card">
+      <span class="pill">RESTRICTED • WHITELIST ONLY</span>
+      <h1>dev.gc2223.com 認証ゲート</h1>
+      <p>この環境は管理ポータルのホワイトリストに登録されたアカウント（初期設定: <code>gc2223.com@gmail.com</code> / <code>17crown2223@gmail.com</code>）および紐づく <code>@gc2223.com</code> アカウントにのみ公開されています。</p>
+      ${alertHtml}
+      ${googleBtnHtml}
+      <form id="sessionForm" autocomplete="off">
+        <h2>方法 1: Google ID Token / @gc2223.com トークンで入室</h2>
+        <label for="gateToken">Google SSO ID Token または @gc2223.com Token *</label>
+        <input id="gateToken" type="password" required placeholder="eyJ... または account.signature" />
+        <button type="submit" class="primary">認証して開発ポータルを開く</button>
+      </form>
+      <div id="gateMsg" class="okbox"></div>
+    </section>
+
+    <section class="card">
+      <h2>方法 2: ホワイトリスト登録メールへ 6桁認証コードを送信</h2>
+      <form id="otpReqForm" autocomplete="off">
+        <label for="gateEmail">許可済みメールアドレス *</label>
+        <input id="gateEmail" type="email" required placeholder="gc2223.com@gmail.com" />
+        <label for="gateHandle">紐付け @gc2223.com ハンドル（任意）</label>
+        <input id="gateHandle" maxlength="28" placeholder="例: mitsuru" />
+        <button type="submit" class="primary">ワンタイム認証コードを送信</button>
+      </form>
+      <div id="otpResult" class="okbox"></div>
+    </section>
+  </div>
+  <script>
+    const sessionForm = document.getElementById("sessionForm");
+    const gateMsg = document.getElementById("gateMsg");
+    sessionForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      gateMsg.style.display = "none";
+      const token = document.getElementById("gateToken").value.trim();
+      document.getElementById("gateToken").value = "";
+      const res = await fetch("/v1/dev/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "AntiGravity-Gate" },
+        body: JSON.stringify({ token }),
+      });
+      const data = await res.json();
+      gateMsg.style.display = "block";
+      if (res.ok && data.ok) {
+        gateMsg.style.background = "#064e3b";
+        gateMsg.style.color = "#a7f3d0";
+        gateMsg.textContent = "認証成功 (" + (data.email || data.account) + ")。再読み込みしています...";
+        window.location.reload();
+      } else {
+        gateMsg.style.background = "#450a0a";
+        gateMsg.style.color = "#fecaca";
+        gateMsg.textContent = data.error || "認証に失敗しました";
+      }
+    });
+
+    const otpReqForm = document.getElementById("otpReqForm");
+    const otpResult = document.getElementById("otpResult");
+    otpReqForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      otpResult.style.display = "none";
+      const email = document.getElementById("gateEmail").value.trim();
+      const desiredHandle = document.getElementById("gateHandle").value.trim();
+      const res = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, desiredHandle, provider: "email" }),
+      });
+      const data = await res.json();
+      otpResult.style.display = "block";
+      if (res.ok && data.ok) {
+        otpResult.style.background = "#064e3b";
+        otpResult.style.color = "#a7f3d0";
+        otpResult.textContent = "";
+        const msg = document.createElement("div");
+        msg.textContent = "承認メールを送信しました (" + data.candidateAccount + ")。確認リンクから入室できます: ";
+        const link = document.createElement("a");
+        link.href = data.approveUrl;
+        link.style.color = "#67e8f9";
+        link.textContent = "承認して入室する";
+        otpResult.appendChild(msg);
+        otpResult.appendChild(link);
+      } else {
+        otpResult.style.background = "#450a0a";
+        otpResult.style.color = "#fecaca";
+        otpResult.textContent = data.error || "ホワイトリスト未登録のため送信できません";
+      }
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function renderDevPortalHtml(connectedProvider = "", prefillEmail = "", sessionActor = null) {
   const providerBadge = connectedProvider
     ? `<div class="banner">連携済みワークフロー: <strong>${escapeHtml(connectedProvider)}</strong>（下の登録フォームと紐付けて承認メールを送信できます）</div>`
+    : "";
+  const authBadge = sessionActor?.email
+    ? `<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span>ホワイトリスト認証済み: <strong>${escapeHtml(sessionActor.email)}</strong> (${escapeHtml(sessionActor.account || "")})</span><button type="button" id="devLogoutBtn" style="padding:6px 12px;border-radius:8px;border:1px solid #10b981;background:#022c22;color:#a7f3d0;cursor:pointer;font-weight:700;">ログアウト</button></div>`
     : "";
   return `<!DOCTYPE html>
 <html lang="ja">
@@ -1414,7 +1920,8 @@ function renderDevPortalHtml(connectedProvider = "", prefillEmail = "") {
 <body>
   <div class="wrap">
     <section class="card">
-      <span class="pill">ANTIGRAVITY HUB • PRIVATE WORKSPACE</span>
+      <span class="pill">ANTIGRAVITY HUB • WHITELIST PRIVATE WORKSPACE</span>
+      ${authBadge}
       <h1>AntiGravityHUB ソリューション</h1>
       <p>Google・GitHub・Cloudflare・Facebook ワークフロー、GCP/Firebase、LocalLLM/WebLLM、複数受信箱メール管理、APK内蔵 Linux シェルターミナルを 1 つに統合した運用基盤です。</p>
       <p>承認後は専用の <code>@gc2223.com</code> アカウントが自動発行され、<strong>AntiGravityHub.apk</strong> のダウンロードおよびパスワード＋端末ロック2段階認証セットアップへ進みます。</p>
@@ -1479,6 +1986,16 @@ function renderDevPortalHtml(connectedProvider = "", prefillEmail = "") {
         regBtn.disabled = false;
       }
     });
+    const logoutBtn = document.getElementById("devLogoutBtn");
+    if (logoutBtn) {
+      logoutBtn.addEventListener("click", async () => {
+        await fetch("/v1/dev/logout", {
+          method: "POST",
+          headers: { "X-Requested-With": "AntiGravity-Portal" },
+        });
+        window.location.reload();
+      });
+    }
   </script>
 </body>
 </html>`;
@@ -2687,6 +3204,22 @@ function renderAdminWebConsoleHtml() {
             <div id="tunnelCards" style="display:grid;gap:8px;"></div>
           </div>
           <div class="card">
+            <strong>公開ホワイトリスト管理 (dev.gc2223.com 限定公開)</strong>
+            <div class="sub">初期設定: gc2223.com@gmail.com / 17crown2223@gmail.com。ここに有効登録されたアカウントと紐づく @gc2223.com のみ dev.gc2223.com へアクセス・登録できます。</div>
+            <form id="whitelistAddForm" style="display:grid;gap:8px;">
+              <div class="row">
+                <div style="flex:2 1 220px;"><label>許可メールアドレス *</label><input id="wlEmailInput" type="email" required placeholder="partner@gmail.com" /></div>
+                <div style="flex:1 1 120px;"><label>権限 (dev / admin)</label><input id="wlRoleInput" value="dev" placeholder="dev" /></div>
+              </div>
+              <div class="row">
+                <div style="flex:1 1 220px;"><label>紐づく @gc2223.com (カンマ区切り・任意)</label><input id="wlLinkedInput" placeholder="例: partner@gc2223.com" /></div>
+                <div style="flex:1 1 180px;"><label>メモ (任意)</label><input id="wlNoteInput" placeholder="用途・担当者名など" /></div>
+              </div>
+              <button type="submit" class="btn primary">ホワイトリストに追加 / 更新</button>
+            </form>
+            <div id="whitelistCards" style="display:grid;gap:8px;"></div>
+          </div>
+          <div class="card">
             <strong>開発者登録承認キュー (dev.gc2223.com)</strong>
             <div id="registrationCards" style="display:grid;gap:8px;"></div>
           </div>
@@ -2853,6 +3386,77 @@ function renderAdminWebConsoleHtml() {
           tunWrap.appendChild(item);
         });
 
+        const wlWrap = document.getElementById("whitelistCards");
+        wlWrap.textContent = "";
+        const wlList = data.whitelist || [];
+        if (wlList.length === 0) {
+          const p = document.createElement("div");
+          p.className = "sub";
+          p.textContent = "ホワイトリスト登録はありません。";
+          wlWrap.appendChild(p);
+        } else {
+          wlList.forEach((entry) => {
+            const item = document.createElement("div");
+            item.className = "msg-item";
+            const head = document.createElement("div");
+            head.className = "row";
+            head.style.justifyContent = "space-between";
+            const title = document.createElement("strong");
+            title.textContent = entry.email + " (" + (entry.role === "admin" ? "管理者" : "開発者") + ")";
+            const badge = document.createElement("span");
+            badge.className = "badge";
+            badge.textContent = entry.enabled ? "公開中" : "停止";
+            head.appendChild(title);
+            head.appendChild(badge);
+            const linked = document.createElement("div");
+            linked.className = "mono";
+            linked.textContent = "紐付け: " + ((entry.linkedAccounts || []).join(", ") || "-") + (entry.note ? " | " + entry.note : "");
+            const actions = document.createElement("div");
+            actions.className = "row";
+            const toggleBtn = document.createElement("button");
+            toggleBtn.type = "button";
+            toggleBtn.className = "btn";
+            toggleBtn.textContent = entry.enabled ? "停止にする" : "有効にする";
+            toggleBtn.addEventListener("click", async () => {
+              const wRes = await fetch("/v1/admin/whitelist", {
+                method: "POST",
+                headers: adminHeaders(),
+                body: JSON.stringify({ email: entry.email, role: entry.role, enabled: !entry.enabled, linkedAccounts: entry.linkedAccounts, note: entry.note })
+              });
+              const wData = await wRes.json();
+              if (wRes.ok) {
+                showMsg(entry.email + " を" + (!entry.enabled ? "有効" : "停止") + "に更新しました", false);
+                refreshOverview();
+              } else {
+                showMsg(wData.error || "更新失敗", true);
+              }
+            });
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn danger";
+            delBtn.textContent = "削除";
+            delBtn.addEventListener("click", async () => {
+              const dRes = await fetch("/v1/admin/whitelist?email=" + encodeURIComponent(entry.email), {
+                method: "DELETE",
+                headers: adminHeaders()
+              });
+              const dData = await dRes.json();
+              if (dRes.ok) {
+                showMsg(entry.email + " をホワイトリストから削除しました", false);
+                refreshOverview();
+              } else {
+                showMsg(dData.error || "削除失敗", true);
+              }
+            });
+            actions.appendChild(toggleBtn);
+            actions.appendChild(delBtn);
+            item.appendChild(head);
+            item.appendChild(linked);
+            item.appendChild(actions);
+            wlWrap.appendChild(item);
+          });
+        }
+
         const regWrap = document.getElementById("registrationCards");
         regWrap.textContent = "";
         const regs = data.registrations || [];
@@ -2897,6 +3501,29 @@ function renderAdminWebConsoleHtml() {
         }
         return true;
       }
+
+      document.getElementById("whitelistAddForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = document.getElementById("wlEmailInput").value.trim();
+        const role = document.getElementById("wlRoleInput").value.trim().toLowerCase() === "admin" ? "admin" : "dev";
+        const linkedAccounts = document.getElementById("wlLinkedInput").value.split(",").map((s) => s.trim()).filter(Boolean);
+        const note = document.getElementById("wlNoteInput").value.trim();
+        const res = await fetch("/v1/admin/whitelist", {
+          method: "POST",
+          headers: adminHeaders(),
+          body: JSON.stringify({ email, role, enabled: true, linkedAccounts, note })
+        });
+        const j = await res.json();
+        if (res.ok) {
+          document.getElementById("wlEmailInput").value = "";
+          document.getElementById("wlLinkedInput").value = "";
+          document.getElementById("wlNoteInput").value = "";
+          showMsg(j.entry.email + " をホワイトリストに保存しました", false);
+          refreshOverview();
+        } else {
+          showMsg(j.error || "ホワイトリスト保存エラー", true);
+        }
+      });
 
       document.getElementById("adminLoginForm").addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -3063,6 +3690,17 @@ async function handleDevRegisterPost(request, url, env, fetchImpl) {
     return jsonResponse({ ok: false, error: "有効なメールアドレスを入力してください" }, 400);
   }
 
+  const whitelistMatch = await resolveWhitelistedPrincipal(env, { email });
+  if (!whitelistMatch.allowed) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: "このメールアドレスは管理ポータルのホワイトリストに登録されていません",
+      },
+      403
+    );
+  }
+
   const candidateAccount = deriveGc2223HandleFromEmail(desiredHandle || email);
   const approvalCode = String(
     (crypto.getRandomValues(new Uint32Array(1))[0] % 900000) + 100000
@@ -3140,39 +3778,78 @@ async function handleDevRegisterPost(request, url, env, fetchImpl) {
 
 async function issueApprovalResultResponse(payload, url, env, wantsJson) {
   const account = String(payload.account || deriveGc2223HandleFromEmail(payload.email)).toLowerCase();
+  const whitelistCheck = await resolveWhitelistedPrincipal(env, {
+    email: payload.email || "",
+    account,
+    sourceEmail: payload.email || "",
+  });
+  if (!whitelistCheck.allowed) {
+    if (wantsJson) {
+      return jsonResponse({ ok: false, error: "ホワイトリスト未登録のアカウントには発行できません" }, 403);
+    }
+    return htmlResponse(renderVerifyCodeHtml("", "ホワイトリスト未登録のアカウントには発行できません"), 403);
+  }
+
   await upsertRegistrationRecord(env, {
     email: payload.email || "",
     candidateAccount: account,
     provider: payload.provider || "email",
     status: "APPROVED",
   });
+  if (payload.email) {
+    await linkAccountToWhitelistEmail(env, payload.email, account);
+  }
   const accountToken = await signPayloadToken(
     {
       kind: "gc2223-account",
       account,
       sourceEmail: payload.email,
       provider: payload.provider || "email",
+      role: whitelistCheck.role || "dev",
       exp: Math.floor(Date.now() / 1000) + 86400 * 30,
+    },
+    env
+  );
+  const devSessionToken = await signPayloadToken(
+    {
+      kind: "dev-session",
+      email: whitelistCheck.email || payload.email || "",
+      account,
+      sourceEmail: payload.email || whitelistCheck.email || "",
+      exp: Math.floor(Date.now() / 1000) + 86400 * 7,
     },
     env
   );
   EPHEMERAL_CUSTOM_INBOXES.add(account);
   const origin = `${url.protocol}//${url.host}`;
   const apkUrl = (env?.APK_DOWNLOAD_URL || `${origin}/download/AntiGravityHub.apk`).trim();
+  const cookieHeaders = { "Set-Cookie": buildDevSessionSetCookie(devSessionToken, 86400 * 7) };
 
   if (wantsJson) {
-    return jsonResponse({
-      ok: true,
-      approved: true,
-      account,
-      accountToken,
-      apkDownloadUrl: apkUrl,
-      deepLink: `antigravity://login?account=${encodeURIComponent(account)}&token=${encodeURIComponent(accountToken)}`,
-      requiresPasswordSetup: true,
-      requiresTwoFactorSetup: true,
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        approved: true,
+        account,
+        accountToken,
+        apkDownloadUrl: apkUrl,
+        deepLink: `antigravity://login?account=${encodeURIComponent(account)}&token=${encodeURIComponent(accountToken)}`,
+        requiresPasswordSetup: true,
+        requiresTwoFactorSetup: true,
+      },
+      200,
+      cookieHeaders
+    );
   }
-  return htmlResponse(renderApprovedDownloadHtml({ account, accountToken, apkUrl }));
+  return new Response(renderApprovedDownloadHtml({ account, accountToken, apkUrl }), {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...cookieHeaders,
+      ...CORS_HEADERS,
+    },
+  });
 }
 
 async function handleVerifyOrApprove(request, url, env, isDirectApprove) {
@@ -3318,21 +3995,35 @@ async function authorizeAdminConsoleRequest(request, env) {
   if (accountToken) {
     const verified = await verifyPayloadToken(accountToken, env);
     const adminEmail = (env?.ADMIN_EMAIL || "").trim().toLowerCase();
-    if (
-      verified?.account &&
-      (verified.role === "admin" || (adminEmail && String(verified.account).toLowerCase() === adminEmail))
-    ) {
-      return { ok: true, actor: String(verified.account).toLowerCase() };
+    if (verified?.account) {
+      const wlMatch = await resolveWhitelistedPrincipal(env, {
+        account: verified.account,
+        sourceEmail: verified.sourceEmail || "",
+      });
+      const isLegacyAdmin =
+        verified.role === "admin" || (adminEmail && String(verified.account).toLowerCase() === adminEmail);
+      if (isLegacyAdmin || (wlMatch.allowed && wlMatch.role === "admin")) {
+        return { ok: true, actor: wlMatch.email || String(verified.account).toLowerCase() };
+      }
     }
-    return { ok: false, status: 403, error: "Admin console requires @gc2223.com admin token or Google SSO" };
+    return { ok: false, status: 403, error: "Admin console requires whitelisted admin @gc2223.com token or Google SSO" };
   }
 
   const caller = await validateCallerHeadersInMemory(request, env);
   if (caller.ok && caller.tokenVerified) {
-    const adminEmail = String(env?.ADMIN_EMAIL || "gc2223.com@gmail.com").trim().toLowerCase();
+    const adminEmail = String(env?.ADMIN_EMAIL || "").trim().toLowerCase();
     const callerEmail = String(caller.email || "").trim().toLowerCase();
-    if (callerEmail && callerEmail === adminEmail) {
-      return { ok: true, actor: callerEmail };
+    if (callerEmail) {
+      if (adminEmail && callerEmail === adminEmail) {
+        return { ok: true, actor: callerEmail };
+      }
+      const wlMatch = await resolveWhitelistedPrincipal(env, { email: callerEmail });
+      if (wlMatch.allowed && wlMatch.role === "admin") {
+        return { ok: true, actor: callerEmail };
+      }
+      if (wlMatch.allowed) {
+        return { ok: false, status: 403, error: "Admin console requires admin-role whitelist privilege" };
+      }
     }
   }
 
@@ -5629,11 +6320,70 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
   }
 
   // 2. Host-Specific Web Portals & Public Registration/Quote Routes
+  if (request.method === "POST" && path === "/v1/dev/session") {
+    const reqOrigin = request.headers.get("Origin") || "";
+    const reqCustom = request.headers.get("X-Requested-With") || "";
+    if (reqOrigin && reqOrigin !== url.origin && !reqCustom) {
+      return jsonResponse({ ok: false, error: "Forbidden cross-origin session request" }, 403);
+    }
+    let body = {};
+    try {
+      body = await parseFormOrJsonBody(request);
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid request payload" }, 400);
+    }
+    const rawToken = String(body.token || "").trim();
+    if (!rawToken) {
+      return jsonResponse({ ok: false, error: "token が必要です" }, 400);
+    }
+    const syntheticHeaders = new Headers(request.headers);
+    if (rawToken.startsWith("eyJ") && rawToken.split(".").length === 3) {
+      syntheticHeaders.set("X-Google-Id-Token", rawToken);
+    } else if (rawToken.split(".").length === 2) {
+      syntheticHeaders.set("X-Account-Token", rawToken);
+    } else {
+      syntheticHeaders.set("Authorization", `Bearer ${rawToken}`);
+    }
+    const syntheticReq = new Request(request.url, { method: "GET", headers: syntheticHeaders });
+    const devAuth = await authorizeDevPortalRequest(syntheticReq, env);
+    if (!devAuth.ok) {
+      return jsonResponse({ ok: false, error: devAuth.reason || "ホワイトリスト認証に失敗しました" }, devAuth.status || 403);
+    }
+    const sessionToken = await signPayloadToken(
+      {
+        kind: "dev-session",
+        email: devAuth.email || "",
+        account: devAuth.account || "",
+        sourceEmail: devAuth.email || "",
+        exp: Math.floor(Date.now() / 1000) + 28800,
+      },
+      env
+    );
+    return jsonResponse(
+      { ok: true, email: devAuth.email, account: devAuth.account, role: devAuth.role },
+      200,
+      { "Set-Cookie": buildDevSessionSetCookie(sessionToken, 28800) }
+    );
+  }
+
+  if (request.method === "POST" && path === "/v1/dev/logout") {
+    const reqOrigin = request.headers.get("Origin") || "";
+    const reqCustom = request.headers.get("X-Requested-With") || "";
+    if (reqOrigin && reqOrigin !== url.origin && !reqCustom) {
+      return jsonResponse({ ok: false, error: "Forbidden cross-origin logout request" }, 403);
+    }
+    return jsonResponse({ ok: true }, 200, { "Set-Cookie": buildDevSessionClearCookie() });
+  }
+
   if (request.method === "GET" && path === "/") {
     if (isDevPortalHost) {
+      const devAuth = await authorizeDevPortalRequest(request, env);
+      if (!devAuth.ok) {
+        return htmlResponse(renderDevLockedHtml(url, env, devAuth.reason), 401);
+      }
       const connected = url.searchParams.get("connected") || "";
-      const email = url.searchParams.get("email") || "";
-      return htmlResponse(renderDevPortalHtml(connected, email));
+      const email = url.searchParams.get("email") || devAuth.email || "";
+      return htmlResponse(renderDevPortalHtml(connected, email, devAuth));
     }
     return htmlResponse(renderMitsuruDenkiLandingHtml());
   }
@@ -5641,6 +6391,10 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
   if (request.method === "GET" && path === "/terminal") {
     if (!isDevPortalHost) {
       return Response.redirect("https://dev.gc2223.com/terminal", 302);
+    }
+    const devAuth = await authorizeDevPortalRequest(request, env);
+    if (!devAuth.ok) {
+      return htmlResponse(renderDevLockedHtml(url, env, devAuth.reason), 401);
     }
     return htmlResponse(renderWebTerminalHtml());
   }
@@ -5653,6 +6407,12 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
     const subPath = path === "/site" ? "/" : path.slice("/site".length);
     const normSub = normalizeSitePath(subPath);
     const requestedHost = normalizeSiteHost(url.searchParams.get("host") || (isDevPortalHost ? "gc2223.com" : host)) || "gc2223.com";
+    if (requestedHost === "dev.gc2223.com" || requestedHost.startsWith("dev.")) {
+      const devAuth = await authorizeDevPortalRequest(request, env);
+      if (!devAuth.ok) {
+        return htmlResponse(renderDevLockedHtml(url, env, devAuth.reason), 401);
+      }
+    }
     if (normSub) {
       const [pages, globalsList] = await Promise.all([loadSiteTreePages(env), loadSiteGlobalsList(env)]);
       const isPreview = url.searchParams.get("preview") === "1";
@@ -5684,6 +6444,57 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
     const seg = path.split("/")[2] || "";
     const isCallback = path.endsWith("/callback");
     if (isCallback) {
+      const code = url.searchParams.get("code") || "";
+      if (seg === "google" && code && env?.GOOGLE_OAUTH_CLIENT_ID && env?.GOOGLE_OAUTH_CLIENT_SECRET) {
+        try {
+          const tokenResp = await fetchImpl("https://oauth2.googleapis.com/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              code,
+              client_id: env.GOOGLE_OAUTH_CLIENT_ID,
+              client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+              redirect_uri: `${url.protocol}//${url.host}/auth/google/callback`,
+              grant_type: "authorization_code",
+            }).toString(),
+          });
+          if (tokenResp.ok) {
+            const tokenData = await tokenResp.json();
+            const idToken = String(tokenData.id_token || "");
+            const idParts = idToken.split(".");
+            if (idParts.length === 3) {
+              const claims = JSON.parse(decodeBase64UrlToString(idParts[1]));
+              const oauthEmail = String(claims.email || "").trim().toLowerCase();
+              const match = await resolveWhitelistedPrincipal(env, { email: oauthEmail });
+              if (!match.allowed) {
+                return htmlResponse(
+                  renderDevLockedHtml(url, env, `${oauthEmail || "不明"} はホワイトリストに登録されていません`),
+                  403
+                );
+              }
+              const sessionToken = await signPayloadToken(
+                {
+                  kind: "dev-session",
+                  email: match.email,
+                  account: match.account,
+                  sourceEmail: match.email,
+                  exp: Math.floor(Date.now() / 1000) + 28800,
+                },
+                env
+              );
+              return new Response(null, {
+                status: 302,
+                headers: {
+                  Location: `${url.protocol}//${url.host}/?connected=google`,
+                  "Set-Cookie": buildDevSessionSetCookie(sessionToken, 28800),
+                },
+              });
+            }
+          }
+        } catch {
+          // Fall through to standard redirect
+        }
+      }
       return Response.redirect(`${url.protocol}//${url.host}/?connected=${encodeURIComponent(seg)}`, 302);
     }
     if (["google", "github", "cloudflare", "facebook"].includes(seg)) {
@@ -5692,6 +6503,12 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
   }
 
   if (request.method === "GET" && path === "/download/AntiGravityHub.apk") {
+    if (isDevPortalHost) {
+      const devAuth = await authorizeDevPortalRequest(request, env);
+      if (!devAuth.ok) {
+        return htmlResponse(renderDevLockedHtml(url, env, devAuth.reason), 401);
+      }
+    }
     return handleApkDownload(env);
   }
 
@@ -5733,6 +6550,8 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
         }
       }
 
+      const whitelist = await loadDevWhitelist(env);
+
       return jsonResponse({
         ok: true,
         actor: adminAuth.actor,
@@ -5751,8 +6570,35 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
         },
         mailboxes,
         registrations,
+        whitelist,
         tunnels,
       });
+    }
+    if (request.method === "GET" && path === "/v1/admin/whitelist") {
+      const whitelist = await loadDevWhitelist(env);
+      return jsonResponse({ ok: true, whitelist });
+    }
+    if (request.method === "POST" && path === "/v1/admin/whitelist") {
+      let body;
+      try {
+        body = await parseFormOrJsonBody(request);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid JSON payload" }, 400);
+      }
+      try {
+        const res = await upsertDevWhitelistEntry(env, body);
+        return jsonResponse({ ok: true, entry: res.entry, whitelist: res.whitelist });
+      } catch (e) {
+        return jsonResponse({ ok: false, error: e.message || "Failed to update whitelist" }, 400);
+      }
+    }
+    if (request.method === "DELETE" && path === "/v1/admin/whitelist") {
+      const targetEmail = url.searchParams.get("email") || "";
+      const res = await deleteDevWhitelistEntry(env, targetEmail);
+      if (!res.ok) {
+        return jsonResponse({ ok: false, error: res.error }, res.status || 400);
+      }
+      return jsonResponse(res);
     }
     if (request.method === "GET" && path === "/v1/admin/registrations") {
       const registrations = await listRegistrationRecords(env);
@@ -5772,6 +6618,9 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
       }
       const status = action === "approve" ? "APPROVED" : "REVOKED";
       const updated = await upsertRegistrationRecord(env, { candidateAccount: account, status });
+      if (action === "approve" && updated?.email) {
+        await linkAccountToWhitelistEmail(env, updated.email, account);
+      }
       return jsonResponse({ ok: true, registration: updated });
     }
     if (request.method === "GET" && path === "/v1/admin/pages") {
@@ -7172,6 +8021,12 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
   }
 
   if (request.method === "GET") {
+    if (isDevPortalHost) {
+      const devAuth = await authorizeDevPortalRequest(request, env);
+      if (!devAuth.ok) {
+        return htmlResponse(renderDevLockedHtml(url, env, devAuth.reason), 401);
+      }
+    }
     const normPublicPath = normalizeSitePath(path);
     if (normPublicPath && normPublicPath !== "/") {
       const [pages, globalsList] = await Promise.all([loadSiteTreePages(env), loadSiteGlobalsList(env)]);
