@@ -5,13 +5,26 @@ import com.example.admin.model.AdminMailboxMessage
 import com.example.admin.model.AdminMailboxSummary
 import com.example.admin.model.AdminOverview
 import com.example.admin.model.RegistrationRecord
+import com.example.admin.model.SiteBlock
+import com.example.admin.model.SiteBlockType
+import com.example.admin.model.SiteDirectoryFolder
+import com.example.admin.model.SiteEditorMode
+import com.example.admin.model.SiteGlobalLink
+import com.example.admin.model.SiteGlobals
+import com.example.admin.model.SitePage
+import com.example.admin.model.SiteThemePreset
 import com.example.admin.model.TunnelInfo
+import com.example.admin.model.buildSiteFoldersFromPages
+import com.example.admin.model.buildSiteHostsFromPages
+import com.example.admin.model.normalizeSiteHost
+import com.example.admin.model.normalizeSiteScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
@@ -358,6 +371,321 @@ class AdminNetworkClient(
             mailboxes = mailboxes,
             registrations = registrations,
             tunnels = tunnels
+        )
+    }
+
+    data class SiteTreeSyncResult(
+        val hosts: List<String>,
+        val folders: List<SiteDirectoryFolder>,
+        val pages: List<SitePage>,
+        val globalsList: List<SiteGlobals>
+    )
+
+    suspend fun fetchSiteTree(
+        baseUrl: String,
+        adminBearerToken: String,
+        directoryFilter: String = "",
+        hostFilter: String = ""
+    ): Result<SiteTreeSyncResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val params = buildList {
+                if (directoryFilter.isNotBlank()) {
+                    add("directory=${URLEncoder.encode(directoryFilter.trim(), "UTF-8")}")
+                }
+                if (hostFilter.isNotBlank()) {
+                    add("host=${URLEncoder.encode(normalizeSiteHost(hostFilter), "UTF-8")}")
+                }
+            }
+            val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+            val req = Request.Builder()
+                .url("$base/v1/admin/pages$query")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("ページツリー取得失敗 HTTP ${resp.code}: $err")
+                }
+                val root = JSONObject(raw)
+                val pages = parseSitePagesArray(root.optJSONArray("pages"))
+                val extraHosts = buildList {
+                    val arr = root.optJSONArray("hosts")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) add(arr.optString(i))
+                    }
+                }
+                val hosts = buildSiteHostsFromPages(pages, extraHosts)
+                val folders = buildSiteFoldersFromPages(pages)
+                val globalsList = parseSiteGlobalsArray(root.optJSONArray("globalsList"))
+                SiteTreeSyncResult(hosts, folders, pages, globalsList)
+            }
+        }
+    }
+
+    suspend fun upsertSitePage(
+        baseUrl: String,
+        adminBearerToken: String,
+        page: SitePage
+    ): Result<Pair<SitePage, List<SitePage>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val payload = serializeSitePage(page).toString()
+            val req = Request.Builder()
+                .url("$base/v1/admin/pages")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("ページ保存エラー HTTP ${resp.code}: $err")
+                }
+                val root = JSONObject(raw)
+                val saved = parseSitePageObject(root.getJSONObject("page"))
+                val pages = parseSitePagesArray(root.optJSONArray("pages"))
+                    .ifEmpty { listOf(saved) }
+                saved to pages
+            }
+        }
+    }
+
+    suspend fun deleteSitePage(
+        baseUrl: String,
+        adminBearerToken: String,
+        path: String,
+        host: String = "gc2223.com"
+    ): Result<List<SitePage>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val encodedPath = URLEncoder.encode(path.trim(), "UTF-8")
+            val encodedHost = URLEncoder.encode(normalizeSiteHost(host), "UTF-8")
+            val req = Request.Builder()
+                .url("$base/v1/admin/pages?host=$encodedHost&path=$encodedPath")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("ページ削除エラー HTTP ${resp.code}: $err")
+                }
+                val root = JSONObject(raw)
+                parseSitePagesArray(root.optJSONArray("pages"))
+            }
+        }
+    }
+
+    suspend fun fetchSiteGlobals(
+        baseUrl: String,
+        adminBearerToken: String
+    ): Result<List<SiteGlobals>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val req = Request.Builder()
+                .url("$base/v1/admin/site-globals")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("共通要素取得エラー HTTP ${resp.code}: $err")
+                }
+                val root = JSONObject(raw)
+                parseSiteGlobalsArray(root.optJSONArray("globalsList"))
+            }
+        }
+    }
+
+    suspend fun upsertSiteGlobals(
+        baseUrl: String,
+        adminBearerToken: String,
+        globals: SiteGlobals
+    ): Result<Pair<SiteGlobals, List<SiteGlobals>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeAndValidateBaseUrl(baseUrl)
+            val token = adminBearerToken.trim()
+            require(token.isNotEmpty()) { "Admin Bearer Token が未設定です" }
+            val payload = serializeSiteGlobals(globals).toString()
+            val req = Request.Builder()
+                .url("$base/v1/admin/site-globals")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw.take(160))
+                    throw IllegalStateException("共通要素保存エラー HTTP ${resp.code}: $err")
+                }
+                val root = JSONObject(raw)
+                val saved = parseSiteGlobalsObject(root.getJSONObject("globals"))
+                val list = parseSiteGlobalsArray(root.optJSONArray("globalsList"))
+                    .ifEmpty { listOf(saved) }
+                saved to list
+            }
+        }
+    }
+
+    private fun serializeSitePage(page: SitePage): JSONObject {
+        return JSONObject().apply {
+            put("host", normalizeSiteHost(page.host))
+            put("path", page.path)
+            put("title", page.title)
+            put("theme", page.theme.id)
+            put("published", page.published)
+            put("editorMode", page.editorMode.id)
+            put("rawSource", page.rawSource)
+            put("headScript", page.headScript)
+            put("embedHtml", page.embedHtml)
+            put("blocks", JSONArray().apply {
+                page.blocks.forEach { blk ->
+                    put(JSONObject().apply {
+                        put("id", blk.id)
+                        put("type", blk.type.id)
+                        put("heading", blk.heading)
+                        put("body", blk.body)
+                        put("primaryLabel", blk.primaryLabel)
+                        put("primaryHref", blk.primaryHref)
+                        put("items", JSONArray().apply { blk.items.forEach { put(it) } })
+                    })
+                }
+            })
+        }
+    }
+
+    private fun serializeSiteGlobals(globals: SiteGlobals): JSONObject {
+        return JSONObject().apply {
+            put("scope", normalizeSiteScope(globals.scope))
+            put("siteBrandName", globals.siteBrandName)
+            put("announcementBanner", globals.announcementBanner)
+            put("headerLinks", JSONArray().apply {
+                globals.headerLinks.forEach { lnk ->
+                    put(JSONObject().apply {
+                        put("label", lnk.label)
+                        put("href", lnk.href)
+                    })
+                }
+            })
+            put("headerHtml", globals.headerHtml)
+            put("footerHtml", globals.footerHtml)
+            put("globalHeadScript", globals.globalHeadScript)
+            put("globalBodyScript", globals.globalBodyScript)
+        }
+    }
+
+    private fun parseSiteGlobalsArray(arr: JSONArray?): List<SiteGlobals> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                add(parseSiteGlobalsObject(arr.getJSONObject(i)))
+            }
+        }
+    }
+
+    private fun parseSiteGlobalsObject(obj: JSONObject): SiteGlobals {
+        val linksArr = obj.optJSONArray("headerLinks") ?: JSONArray()
+        val links = buildList {
+            for (i in 0 until linksArr.length()) {
+                val o = linksArr.optJSONObject(i) ?: continue
+                val label = o.optString("label").trim()
+                val href = o.optString("href").trim()
+                if (label.isNotEmpty()) add(SiteGlobalLink(label, href.ifBlank { "#" }))
+            }
+        }
+        return SiteGlobals(
+            scope = normalizeSiteScope(obj.optString("scope", "*")),
+            siteBrandName = obj.optString("siteBrandName"),
+            announcementBanner = obj.optString("announcementBanner"),
+            headerLinks = links,
+            headerHtml = obj.optString("headerHtml"),
+            footerHtml = obj.optString("footerHtml"),
+            globalHeadScript = obj.optString("globalHeadScript"),
+            globalBodyScript = obj.optString("globalBodyScript"),
+            updatedBy = obj.optString("updatedBy", "admin-apk"),
+            updatedAt = obj.optString("updatedAt", "")
+        )
+    }
+
+    private fun parseSitePagesArray(arr: JSONArray?): List<SitePage> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                add(parseSitePageObject(arr.getJSONObject(i)))
+            }
+        }
+    }
+
+    private fun parseSitePageObject(obj: JSONObject): SitePage {
+        val blocksArr = obj.optJSONArray("blocks") ?: JSONArray()
+        val blocks = buildList {
+            for (i in 0 until blocksArr.length()) {
+                val b = blocksArr.getJSONObject(i)
+                val itemsArr = b.optJSONArray("items") ?: JSONArray()
+                val items = buildList {
+                    for (j in 0 until itemsArr.length()) {
+                        val s = itemsArr.optString(j).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+                add(
+                    SiteBlock(
+                        id = b.optString("id", "blk-${i + 1}"),
+                        type = SiteBlockType.fromId(b.optString("type", "TEXT")),
+                        heading = b.optString("heading"),
+                        body = b.optString("body"),
+                        primaryLabel = b.optString("primaryLabel"),
+                        primaryHref = b.optString("primaryHref"),
+                        items = items
+                    )
+                )
+            }
+        }
+        val host = normalizeSiteHost(obj.optString("host", "gc2223.com"))
+        val path = obj.optString("path", "/services/page")
+        val directory = obj.optString("directory").ifBlank {
+            val idx = path.lastIndexOf('/')
+            if (idx <= 0) "/" else path.substring(0, idx)
+        }
+        val slug = obj.optString("slug").ifBlank { path.substringAfterLast('/') }
+        val rawSource = obj.optString("rawSource")
+        val rawMode = obj.optString("editorMode")
+        val editorMode = if (rawMode.isNotBlank()) {
+            SiteEditorMode.fromId(rawMode)
+        } else if (rawSource.isNotBlank() && blocks.isEmpty()) {
+            SiteEditorMode.TEXT
+        } else {
+            SiteEditorMode.BLOCKS
+        }
+        return SitePage(
+            host = host,
+            path = path,
+            directory = directory,
+            slug = slug,
+            title = obj.optString("title"),
+            theme = SiteThemePreset.fromId(obj.optString("theme", "clean-light")),
+            published = obj.optBoolean("published", false),
+            editorMode = editorMode,
+            rawSource = rawSource,
+            headScript = obj.optString("headScript"),
+            embedHtml = obj.optString("embedHtml"),
+            updatedBy = obj.optString("updatedBy", "admin-apk"),
+            updatedAt = obj.optString("updatedAt", ""),
+            blocks = blocks
         )
     }
 

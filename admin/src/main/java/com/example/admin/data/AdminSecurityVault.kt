@@ -7,7 +7,17 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.example.admin.model.AdminCredentials
 import com.example.admin.model.AdminDefaults
+import com.example.admin.model.SiteBlock
+import com.example.admin.model.SiteBlockType
+import com.example.admin.model.SiteEditorMode
+import com.example.admin.model.SiteGlobalLink
+import com.example.admin.model.SiteGlobals
+import com.example.admin.model.SitePage
+import com.example.admin.model.SiteThemePreset
+import com.example.admin.model.normalizeSiteHost
+import com.example.admin.model.normalizeSiteScope
 import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -109,6 +119,175 @@ class AdminSecurityVault(context: Context) {
         prefs.edit().putString(KEY_MANUAL_INBOXES, arr.toString()).apply()
     }
 
+    fun loadSitePages(): List<SitePage> {
+        val raw = prefs.getString(KEY_SITE_PAGES, null) ?: return AdminDefaults.defaultSeedSitePages()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    add(parseSitePageJson(arr.getJSONObject(i)))
+                }
+            }.ifEmpty { AdminDefaults.defaultSeedSitePages() }
+        }.getOrElse { AdminDefaults.defaultSeedSitePages() }
+    }
+
+    fun saveSitePages(pages: List<SitePage>) {
+        val arr = JSONArray()
+        pages.forEach { page ->
+            val obj = JSONObject().apply {
+                put("host", normalizeSiteHost(page.host))
+                put("path", page.path)
+                put("directory", page.directory)
+                put("slug", page.slug)
+                put("title", page.title)
+                put("theme", page.theme.id)
+                put("published", page.published)
+                put("editorMode", page.editorMode.id)
+                put("rawSource", page.rawSource)
+                put("headScript", page.headScript)
+                put("embedHtml", page.embedHtml)
+                put("updatedBy", page.updatedBy)
+                put("updatedAt", page.updatedAt)
+                put("blocks", JSONArray().apply {
+                    page.blocks.forEach { blk ->
+                        put(JSONObject().apply {
+                            put("id", blk.id)
+                            put("type", blk.type.id)
+                            put("heading", blk.heading)
+                            put("body", blk.body)
+                            put("primaryLabel", blk.primaryLabel)
+                            put("primaryHref", blk.primaryHref)
+                            put("items", JSONArray().apply { blk.items.forEach { put(it) } })
+                        })
+                    }
+                })
+            }
+            arr.put(obj)
+        }
+        prefs.edit().putString(KEY_SITE_PAGES, arr.toString()).apply()
+    }
+
+    private fun parseSitePageJson(obj: JSONObject): SitePage {
+        val blocksArr = obj.optJSONArray("blocks") ?: JSONArray()
+        val blocks = buildList {
+            for (i in 0 until blocksArr.length()) {
+                val b = blocksArr.getJSONObject(i)
+                val itemsArr = b.optJSONArray("items") ?: JSONArray()
+                val items = buildList {
+                    for (j in 0 until itemsArr.length()) {
+                        val s = itemsArr.optString(j).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+                add(
+                    SiteBlock(
+                        id = b.optString("id", "blk-${i + 1}"),
+                        type = SiteBlockType.fromId(b.optString("type", "TEXT")),
+                        heading = b.optString("heading"),
+                        body = b.optString("body"),
+                        primaryLabel = b.optString("primaryLabel"),
+                        primaryHref = b.optString("primaryHref"),
+                        items = items
+                    )
+                )
+            }
+        }
+        val host = normalizeSiteHost(obj.optString("host", "gc2223.com"))
+        val path = obj.optString("path", "/services/page")
+        val dir = obj.optString("directory").ifBlank {
+            val idx = path.lastIndexOf('/')
+            if (idx <= 0) "/" else path.substring(0, idx)
+        }
+        val slug = obj.optString("slug").ifBlank { path.substringAfterLast('/') }
+        val rawSource = obj.optString("rawSource")
+        val rawMode = obj.optString("editorMode")
+        val editorMode = if (rawMode.isNotBlank()) {
+            SiteEditorMode.fromId(rawMode)
+        } else if (rawSource.isNotBlank() && blocks.isEmpty()) {
+            SiteEditorMode.TEXT
+        } else {
+            SiteEditorMode.BLOCKS
+        }
+        return SitePage(
+            host = host,
+            path = path,
+            directory = dir,
+            slug = slug,
+            title = obj.optString("title"),
+            theme = SiteThemePreset.fromId(obj.optString("theme", "clean-light")),
+            published = obj.optBoolean("published", false),
+            editorMode = editorMode,
+            rawSource = rawSource,
+            headScript = obj.optString("headScript"),
+            embedHtml = obj.optString("embedHtml"),
+            updatedBy = obj.optString("updatedBy", "admin-apk"),
+            updatedAt = obj.optString("updatedAt", ""),
+            blocks = blocks
+        )
+    }
+
+    fun loadSiteGlobals(): List<SiteGlobals> {
+        val raw = prefs.getString(KEY_SITE_GLOBALS, null) ?: return AdminDefaults.defaultSeedSiteGlobals()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    add(parseSiteGlobalsJson(arr.getJSONObject(i)))
+                }
+            }.ifEmpty { AdminDefaults.defaultSeedSiteGlobals() }
+        }.getOrElse { AdminDefaults.defaultSeedSiteGlobals() }
+    }
+
+    fun saveSiteGlobals(globalsList: List<SiteGlobals>) {
+        val arr = JSONArray()
+        globalsList.forEach { g ->
+            arr.put(JSONObject().apply {
+                put("scope", normalizeSiteScope(g.scope))
+                put("siteBrandName", g.siteBrandName)
+                put("announcementBanner", g.announcementBanner)
+                put("headerLinks", JSONArray().apply {
+                    g.headerLinks.forEach { lnk ->
+                        put(JSONObject().apply {
+                            put("label", lnk.label)
+                            put("href", lnk.href)
+                        })
+                    }
+                })
+                put("headerHtml", g.headerHtml)
+                put("footerHtml", g.footerHtml)
+                put("globalHeadScript", g.globalHeadScript)
+                put("globalBodyScript", g.globalBodyScript)
+                put("updatedBy", g.updatedBy)
+                put("updatedAt", g.updatedAt)
+            })
+        }
+        prefs.edit().putString(KEY_SITE_GLOBALS, arr.toString()).apply()
+    }
+
+    private fun parseSiteGlobalsJson(obj: JSONObject): SiteGlobals {
+        val linksArr = obj.optJSONArray("headerLinks") ?: JSONArray()
+        val links = buildList {
+            for (i in 0 until linksArr.length()) {
+                val o = linksArr.optJSONObject(i) ?: continue
+                val label = o.optString("label").trim()
+                val href = o.optString("href").trim()
+                if (label.isNotEmpty()) add(SiteGlobalLink(label, href.ifBlank { "#" }))
+            }
+        }
+        return SiteGlobals(
+            scope = normalizeSiteScope(obj.optString("scope", "*")),
+            siteBrandName = obj.optString("siteBrandName"),
+            announcementBanner = obj.optString("announcementBanner"),
+            headerLinks = links,
+            headerHtml = obj.optString("headerHtml"),
+            footerHtml = obj.optString("footerHtml"),
+            globalHeadScript = obj.optString("globalHeadScript"),
+            globalBodyScript = obj.optString("globalBodyScript"),
+            updatedBy = obj.optString("updatedBy", "admin-apk"),
+            updatedAt = obj.optString("updatedAt", "")
+        )
+    }
+
     private fun pbkdf2Hash(passcode: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(passcode.toCharArray(), salt, PBKDF2_ITERATIONS, 256)
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
@@ -183,5 +362,7 @@ class AdminSecurityVault(context: Context) {
         const val KEY_GH_PAT = "gh_pat"
         const val KEY_GH_REPO = "gh_repo"
         const val KEY_MANUAL_INBOXES = "manual_inboxes"
+        const val KEY_SITE_PAGES = "site_pages_tree_v1"
+        const val KEY_SITE_GLOBALS = "site_globals_v1"
     }
 }

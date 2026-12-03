@@ -433,228 +433,228 @@ fun LoginScreen(
                 SecurityGateStage.LOGIN, SecurityGateStage.UNLOCKED -> {
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            containerColor = MaterialTheme.colorScheme.surface
                         ),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Mail, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "@gc2223.com 承認済みアカウントでログイン",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Text(
-                                text = "dev.gc2223.com の登録承認メール（dev@gc2223.com）で発行されたアカウント・承認コードからログインし、パスワード＆2FA設定後にターミナルへ入ります。",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "はじめましょう",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Google でログインしてクラウド連携するか、まずはそのままターミナル・AI画面を開けます。",
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            OutlinedTextField(
-                                value = gc2223AccountInput,
-                                onValueChange = { gc2223AccountInput = it },
-                                label = { Text("承認済みメールアドレス (例: mitsuru@gc2223.com)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("gc2223_account_input")
-                            )
-                            OutlinedTextField(
-                                value = gc2223TokenInput,
-                                onValueChange = { gc2223TokenInput = it },
-                                label = { Text("承認セッショントークン (任意)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+
                             Button(
                                 onClick = {
-                                    authViewModel.signInWithApprovedGc2223Account(
-                                        accountEmail = gc2223AccountInput,
-                                        accountToken = gc2223TokenInput,
-                                        onAuthSuccess = onAuthSuccess
+                                    authViewModel.onGoogleSignInClicked(
+                                        activity = activity,
+                                        credentialManager = credentialManager,
+                                        onFirebaseInitialized = onFirebaseInitialized,
+                                        onAuthSuccess = {
+                                            if (authViewModel.uiState.value.securityGateStage == SecurityGateStage.UNLOCKED) {
+                                                onAuthSuccess()
+                                            }
+                                        },
+                                        onLaunchStage1OAuth = launchStage1OAuth
                                     )
                                 },
-                                enabled = !uiState.isLoading && gc2223AccountInput.contains("@"),
-                                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("gc2223_account_login_button"),
-                                shape = RoundedCornerShape(14.dp)
+                                enabled = !uiState.isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("google_sign_in_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
                             ) {
-                                Text("@gc2223.com アカウントで続行", fontWeight = FontWeight.Bold)
+                                if (uiState.isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.5.dp
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Google でログイン",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
                             }
-                        }
-                    }
 
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("承認コード検証 (dev@gc2223.com 受信分)", style = MaterialTheme.typography.titleSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedTextField(
-                                    value = devApprovalCodeInput,
-                                    onValueChange = { devApprovalCodeInput = it },
-                                    label = { Text("6桁承認コード") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f).testTag("dev_approval_code_input")
-                                )
-                                OutlinedTextField(
-                                    value = devApprovalTokenInput,
-                                    onValueChange = { devApprovalTokenInput = it },
-                                    label = { Text("トークン (任意)") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1.2f)
-                                )
-                            }
                             OutlinedButton(
                                 onClick = {
-                                    authViewModel.verifyDevApprovalCodeAndLogin(
-                                        approvalToken = devApprovalTokenInput,
-                                        approvalCode = devApprovalCodeInput,
+                                    authViewModel.enterHubInStatelessMode(
+                                        accountHint = gc2223AccountInput.ifBlank { uiState.oauthUserEmail },
                                         onAuthSuccess = onAuthSuccess
                                     )
                                 },
-                                enabled = !uiState.isLoading && (devApprovalCodeInput.isNotBlank() || devApprovalTokenInput.isNotBlank()),
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("verify_dev_code_button"),
-                                shape = RoundedCornerShape(14.dp)
+                                enabled = !uiState.isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("enter_hub_stateless_button"),
+                                shape = RoundedCornerShape(16.dp)
                             ) {
-                                Text("dev.gc2223.com で承認コードを検証")
+                                Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "すぐ始める（ローカル）",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
                             }
                         }
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StackPill(Icons.Rounded.Terminal, "Linux/Shell内蔵")
-                        StackPill(Icons.Rounded.Mail, "手動複数受信箱")
-                        StackPill(Icons.Rounded.CloudDone, "$workerLabel MCP")
-                        StackPill(Icons.Rounded.Code, "GitHub / GCP")
-                        StackPill(Icons.Rounded.AutoAwesome, "Local/WebLLM")
-                    }
-
-                    Button(
-                        onClick = {
-                            authViewModel.onGoogleSignInClicked(
-                                activity = activity,
-                                credentialManager = credentialManager,
-                                onFirebaseInitialized = onFirebaseInitialized,
-                                onAuthSuccess = {
-                                    if (authViewModel.uiState.value.securityGateStage == SecurityGateStage.UNLOCKED) {
-                                        onAuthSuccess()
-                                    }
-                                },
-                                onLaunchStage1OAuth = launchStage1OAuth
-                            )
-                        },
-                        enabled = !uiState.isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("google_sign_in_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        if (uiState.isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.5.dp
-                            )
-                        } else {
-                            Text(
-                                text = "Google アカウントでログイン",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            authViewModel.enterHubInStatelessMode(
-                                accountHint = gc2223AccountInput.ifBlank { uiState.oauthUserEmail },
-                                onAuthSuccess = onAuthSuccess
-                            )
-                        },
-                        enabled = !uiState.isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("enter_hub_stateless_button"),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Text(
-                            text = "開発者ターミナルを開始 (OAuth なし / @gc2223.com)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-
-                    OutlinedButton(
+                    TextButton(
                         onClick = { advancedExpanded = !advancedExpanded },
                         enabled = !uiState.isLoading,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .testTag("auth_advanced_options_button"),
-                        shape = RoundedCornerShape(16.dp)
+                            .testTag("auth_advanced_options_button")
                     ) {
                         Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("詳細オプション (MCP Gateway / 手動 OAuth トークン)")
+                        Text("その他のログイン方法（@gc2223.com・承認コード・詳細）")
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null)
                     }
 
                     AnimatedVisibility(visible = advancedExpanded) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("MCP ゲートウェイ / 手動 OAuth 連携", style = MaterialTheme.typography.titleSmall)
-                                OutlinedTextField(
-                                    value = gatewayInput,
-                                    onValueChange = { gatewayInput = it },
-                                    label = { Text("Stateless MCP Gateway URL") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("login_gateway_url_input")
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        authViewModel.connectGatewayFromAdvancedOptions(
-                                            gatewayUrl = gatewayInput,
-                                            activity = activity,
-                                            credentialManager = credentialManager,
-                                            onFirebaseInitialized = onFirebaseInitialized,
-                                            onAuthSuccess = onAuthSuccess
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.Mail, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "@gc2223.com 承認アカウント / コード",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                         )
-                                    },
-                                    enabled = !uiState.isLoading && gatewayInput.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_gateway_connect_button")
-                                ) {
-                                    Text("Gateway 経由で SSO ログイン")
+                                    }
+                                    OutlinedTextField(
+                                        value = gc2223AccountInput,
+                                        onValueChange = { gc2223AccountInput = it },
+                                        label = { Text("承認済みメール (例: mitsuru@gc2223.com)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("gc2223_account_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = gc2223TokenInput,
+                                        onValueChange = { gc2223TokenInput = it },
+                                        label = { Text("承認セッショントークン (任意)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Button(
+                                        onClick = {
+                                            authViewModel.signInWithApprovedGc2223Account(
+                                                accountEmail = gc2223AccountInput,
+                                                accountToken = gc2223TokenInput,
+                                                onAuthSuccess = onAuthSuccess
+                                            )
+                                        },
+                                        enabled = !uiState.isLoading && gc2223AccountInput.contains("@"),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("gc2223_account_login_button"),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text("@gc2223.com でログイン", fontWeight = FontWeight.Bold)
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedTextField(
+                                            value = devApprovalCodeInput,
+                                            onValueChange = { devApprovalCodeInput = it },
+                                            label = { Text("6桁コード") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f).testTag("dev_approval_code_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = devApprovalTokenInput,
+                                            onValueChange = { devApprovalTokenInput = it },
+                                            label = { Text("トークン (任意)") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1.2f)
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            authViewModel.verifyDevApprovalCodeAndLogin(
+                                                approvalToken = devApprovalTokenInput,
+                                                approvalCode = devApprovalCodeInput,
+                                                onAuthSuccess = onAuthSuccess
+                                            )
+                                        },
+                                        enabled = !uiState.isLoading && (devApprovalCodeInput.isNotBlank() || devApprovalTokenInput.isNotBlank()),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("verify_dev_code_button"),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text("承認コードを検証してログイン")
+                                    }
                                 }
-                                OutlinedTextField(
-                                    value = manualOAuthInput,
-                                    onValueChange = { manualOAuthInput = it },
-                                    label = { Text("手動 Google OAuth Token (任意: ya29...)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("login_manual_oauth_input")
-                                )
-                                OutlinedButton(
-                                    onClick = { authViewModel.onStage1OAuthTokenAcquired(manualOAuthInput, onAuthSuccess) },
-                                    enabled = !uiState.isLoading && manualOAuthInput.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_manual_oauth_submit")
-                                ) {
-                                    Text("OAuth トークンでログイン")
+                            }
+
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("ゲートウェイ / 手動トークン ($workerLabel)", style = MaterialTheme.typography.titleSmall)
+                                    OutlinedTextField(
+                                        value = gatewayInput,
+                                        onValueChange = { gatewayInput = it },
+                                        label = { Text("MCP Gateway URL") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("login_gateway_url_input")
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            authViewModel.connectGatewayFromAdvancedOptions(
+                                                gatewayUrl = gatewayInput,
+                                                activity = activity,
+                                                credentialManager = credentialManager,
+                                                onFirebaseInitialized = onFirebaseInitialized,
+                                                onAuthSuccess = onAuthSuccess
+                                            )
+                                        },
+                                        enabled = !uiState.isLoading && gatewayInput.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_gateway_connect_button")
+                                    ) {
+                                        Text("Gateway 経由で SSO ログイン")
+                                    }
+                                    OutlinedTextField(
+                                        value = manualOAuthInput,
+                                        onValueChange = { manualOAuthInput = it },
+                                        label = { Text("手動 Google OAuth Token (ya29...)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("login_manual_oauth_input")
+                                    )
+                                    OutlinedButton(
+                                        onClick = { authViewModel.onStage1OAuthTokenAcquired(manualOAuthInput, onAuthSuccess) },
+                                        enabled = !uiState.isLoading && manualOAuthInput.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_manual_oauth_submit")
+                                    ) {
+                                        Text("OAuth トークンでログイン")
+                                    }
                                 }
                             }
                         }
@@ -670,7 +670,7 @@ private fun HeroOrbitHeader() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(152.dp)
+            .height(148.dp)
             .clip(RoundedCornerShape(24.dp))
     ) {
         Image(
@@ -694,7 +694,7 @@ private fun HeroOrbitHeader() {
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
-                    text = "CLOUD ORCHESTRATOR + MCP + LINUX TERMINAL",
+                    text = "エージェント確認 & AI リモコン",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

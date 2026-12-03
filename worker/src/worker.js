@@ -363,6 +363,100 @@ export const MCP_TOOLS = Object.freeze([
       },
     },
   },
+  {
+    name: "mcp_site_list_tree",
+    description: "管理APKのファイルマネージャーと共有中のドメイン・ディレクトリ構造Webサイト一覧を取得する",
+    executionMode: "EDGE_STATELESS",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        host: { type: "string", maxLength: 120 },
+        directory: { type: "string", maxLength: 160 },
+      },
+    },
+  },
+  {
+    name: "mcp_site_get_page",
+    description: "指定ホスト・ディレクトリパスのWebページ本文・埋込スクリプト・ブロック構成を取得する",
+    executionMode: "EDGE_STATELESS",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        host: { type: "string", maxLength: 120 },
+        path: { type: "string", maxLength: 160 },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "mcp_site_upsert_page",
+    description: "サブドメインとディレクトリパスを指定してWebページ・テキスト/HTML・埋込スクリプトを作成・更新し、管理APKと即時共有する",
+    executionMode: "EDGE_STATELESS",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        host: { type: "string", maxLength: 120 },
+        path: { type: "string", maxLength: 160 },
+        title: { type: "string", maxLength: 160 },
+        theme: { type: "string", enum: ["clean-light", "dark-tech", "warm-craft"] },
+        published: { type: "boolean" },
+        editorMode: { type: "string", enum: ["text", "blocks"] },
+        rawSource: { type: "string", maxLength: 32000 },
+        headScript: { type: "string", maxLength: 16000 },
+        embedHtml: { type: "string", maxLength: 24000 },
+        blocks: { type: "array", maxItems: 24, items: { type: "object" } },
+      },
+      required: ["path", "title"],
+    },
+  },
+  {
+    name: "mcp_site_delete_page",
+    description: "指定ホスト・ディレクトリパスのWebページを削除する",
+    executionMode: "EDGE_STATELESS",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        host: { type: "string", maxLength: 120 },
+        path: { type: "string", maxLength: 160 },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "mcp_site_get_globals",
+    description: "全ページ共通要素（ヘッダー・ナビ・お知らせバー・フッター・共通head/bodyスクリプト）を取得する",
+    executionMode: "EDGE_STATELESS",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        scope: { type: "string", maxLength: 120 },
+      },
+    },
+  },
+  {
+    name: "mcp_site_upsert_globals",
+    description: "全ページ共通して配置する要素（ブランド名・共通ナビ・お知らせ・ヘッダー/フッターHTML・全ページ共通head/bodyスクリプト）を設定・共有する",
+    executionMode: "EDGE_STATELESS",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        scope: { type: "string", maxLength: 120 },
+        siteBrandName: { type: "string", maxLength: 120 },
+        announcementBanner: { type: "string", maxLength: 2000 },
+        headerLinks: { type: "array", maxItems: 12, items: { type: "object" } },
+        headerHtml: { type: "string", maxLength: 16000 },
+        footerHtml: { type: "string", maxLength: 16000 },
+        globalHeadScript: { type: "string", maxLength: 16000 },
+        globalBodyScript: { type: "string", maxLength: 24000 },
+      },
+    },
+  },
 ]);
 
 export const MCP_RESOURCES = Object.freeze([
@@ -382,6 +476,18 @@ export const MCP_RESOURCES = Object.freeze([
     uri: "mcp://gc2223.com/connectors/catalog",
     name: "Pluggable Connector Architecture",
     description: "Google OAuth / GitHub Device Flow / Termux CLI / Custom MCP の連携仕様",
+    mimeType: "application/json",
+  },
+  {
+    uri: "mcp://gc2223.com/site/tree",
+    name: "Shared Directory Web Site Tree",
+    description: "管理APK GUIビルダーとエージェント間で共有されるディレクトリ構成Webページ定義",
+    mimeType: "application/json",
+  },
+  {
+    uri: "mcp://gc2223.com/site/globals",
+    name: "Shared Site-Wide Global Elements",
+    description: "全ページ共通のヘッダー・フッター・お知らせ・共通スクリプト定義",
     mimeType: "application/json",
   },
 ]);
@@ -464,7 +570,7 @@ export function assertOrcidZeroSecrets(text) {
 
 export function sandboxUntrustedText(raw, maxLength = 2000) {
   if (typeof raw !== "string") return "";
-  const clamped = Math.max(16, Math.min(Number(maxLength) || 2000, 8000));
+  const clamped = Math.max(16, Math.min(Number(maxLength) || 2000, 32000));
   const cleaned = raw
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .replace(/<\|?(?:im_start|im_end|system|assistant|user)\|?>/gi, "[sanitized-tag]")
@@ -590,6 +696,25 @@ export function validateToolArguments(toolDef, rawArgs) {
         throw new Error(`Argument '${key}' exceeds maxItems ${propSchema.maxItems}`);
       }
       sanitized[key] = val.map((item) => {
+        if (propSchema.items?.type === "object") {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            throw new Error(`Items in '${key}' must be objects`);
+          }
+          const cleanItem = {};
+          for (const [k, v] of Object.entries(item).slice(0, 16)) {
+            const cleanKey = sandboxUntrustedText(k, 64);
+            if (typeof v === "string") {
+              cleanItem[cleanKey] = sandboxUntrustedText(v, 4000);
+            } else if (Array.isArray(v)) {
+              cleanItem[cleanKey] = v
+                .slice(0, 16)
+                .map((sub) => sandboxUntrustedText(String(sub ?? ""), 240));
+            } else if (typeof v === "boolean" || typeof v === "number") {
+              cleanItem[cleanKey] = v;
+            }
+          }
+          return cleanItem;
+        }
         if (typeof item !== "string") {
           throw new Error(`Items in '${key}' must be strings`);
         }
@@ -3538,12 +3663,94 @@ async function executeToolCall(toolName, rawArguments, caller, request, fetchImp
       };
     }
 
+    case "mcp_site_list_tree": {
+      const tree = await buildSiteDirectoryResponse(env, args.directory || "", args.host || "");
+      return {
+        isError: false,
+        content: [{ type: "text", text: JSON.stringify(tree, null, 2) }],
+      };
+    }
+
+    case "mcp_site_get_page": {
+      const normPath = normalizeSitePath(args.path);
+      const normHost = normalizeSiteHost(args.host || "gc2223.com");
+      if (!normPath || !normHost) {
+        return { isError: true, content: [{ type: "text", text: "Invalid site host or path" }] };
+      }
+      const pages = await loadSiteTreePages(env);
+      const found = pages.find((p) => (p.host || "gc2223.com") === normHost && p.path === normPath);
+      if (!found) {
+        return { isError: true, content: [{ type: "text", text: `Page not found: ${normHost}${normPath}` }] };
+      }
+      return {
+        isError: false,
+        content: [{ type: "text", text: JSON.stringify({ ok: true, page: found }, null, 2) }],
+      };
+    }
+
+    case "mcp_site_upsert_page": {
+      try {
+        const saved = await upsertSiteTreePage(env, {
+          ...args,
+          updatedBy: "agent-mcp",
+        });
+        const tree = await buildSiteDirectoryResponse(env);
+        return {
+          isError: false,
+          content: [{ type: "text", text: JSON.stringify({ ok: true, page: saved, hosts: tree.hosts, folders: tree.folders }, null, 2) }],
+        };
+      } catch (e) {
+        return { isError: true, content: [{ type: "text", text: e.message || "Failed to save page" }] };
+      }
+    }
+
+    case "mcp_site_delete_page": {
+      const res = await deleteSiteTreePage(env, args.path, args.host || "gc2223.com");
+      return {
+        isError: !res.ok,
+        content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+      };
+    }
+
+    case "mcp_site_get_globals": {
+      const globalsList = await loadSiteGlobalsList(env);
+      const reqScope = args.scope ? normalizeSiteScope(args.scope) : "";
+      if (args.scope && !reqScope) {
+        return { isError: true, content: [{ type: "text", text: "Invalid globals scope" }] };
+      }
+      const active = reqScope ? resolveEffectiveSiteGlobals(globalsList, reqScope === "*" ? "gc2223.com" : reqScope) : null;
+      return {
+        isError: false,
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            ok: true,
+            globalsList: reqScope ? globalsList.filter((g) => g.scope === reqScope || g.scope === "*") : globalsList,
+            effective: active,
+          }, null, 2),
+        }],
+      };
+    }
+
+    case "mcp_site_upsert_globals": {
+      try {
+        const saved = await upsertSiteGlobals(env, { ...args, updatedBy: "agent-mcp" });
+        const globalsList = await loadSiteGlobalsList(env);
+        return {
+          isError: false,
+          content: [{ type: "text", text: JSON.stringify({ ok: true, globals: saved, globalsList }, null, 2) }],
+        };
+      } catch (e) {
+        return { isError: true, content: [{ type: "text", text: e.message || "Failed to save site globals" }] };
+      }
+    }
+
     default:
       return { isError: true, content: [{ type: "text", text: `Unhandled MCP tool: ${toolName}` }] };
   }
 }
 
-function readMcpResource(uri, caller) {
+async function readMcpResource(uri, caller, env = {}) {
   switch (uri) {
     case "mcp://gc2223.com/session/context":
       return {
@@ -3613,6 +3820,30 @@ function readMcpResource(uri, caller) {
           },
         ],
       };
+    case "mcp://gc2223.com/site/tree": {
+      const tree = await buildSiteDirectoryResponse(env);
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: JSON.stringify(tree, null, 2),
+          },
+        ],
+      };
+    }
+    case "mcp://gc2223.com/site/globals": {
+      const globalsList = await loadSiteGlobalsList(env);
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: JSON.stringify({ ok: true, globalsList }, null, 2),
+          },
+        ],
+      };
+    }
     default:
       return null;
   }
@@ -3669,7 +3900,7 @@ async function handleJsonRpcMethod(rpcRequest, caller, request, fetchImpl, env =
 
     case "resources/read": {
       const uri = typeof params?.uri === "string" ? params.uri.trim() : "";
-      const res = readMcpResource(uri, caller);
+      const res = await readMcpResource(uri, caller, env);
       if (!res) {
         return { status: 404, payload: rpcError(id, -32002, `Resource not found: ${uri}`) };
       }
@@ -4707,6 +4938,606 @@ async function fetchAndAuditBestPractices(env, body = {}, fetchImpl = fetch) {
 }
 
 // ============================================================================
+// Directory-Structured Web Page Builder (Shared between Admin APK & Agent MCP)
+// ============================================================================
+
+const SITE_TREE_KV_KEY = "site:tree:v1";
+const SITE_GLOBALS_KV_KEY = "site:globals:v1";
+const DEFAULT_SITE_HOSTS = ["gc2223.com", "dev.gc2223.com", "lp.gc2223.com"];
+const RESERVED_SITE_PREFIXES = [
+  "/v1",
+  "/api",
+  "/mcp",
+  "/admin",
+  "/terminal",
+  "/auth",
+  "/download",
+  "/verify",
+  "/approve",
+  "/health",
+  "/site",
+];
+
+export function normalizeSiteHost(rawHost) {
+  const clean = String(rawHost || "gc2223.com")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/:\d+$/, "");
+  if (!clean || clean === "gc2223.com") return "gc2223.com";
+  if (/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?)*\.gc2223\.com$/.test(clean)) {
+    return clean;
+  }
+  return null;
+}
+
+export function normalizeSiteScope(rawScope) {
+  const clean = String(rawScope || "*").trim().toLowerCase();
+  if (!clean || clean === "*" || clean === "all") return "*";
+  return normalizeSiteHost(clean);
+}
+
+function defaultSeedSitePages() {
+  const now = "2026-12-01T00:00:00.000Z";
+  return [
+    {
+      host: "gc2223.com",
+      path: "/services/ev-charger",
+      directory: "/services",
+      slug: "ev-charger",
+      title: "EV充電器 設置工事",
+      theme: "clean-light",
+      published: true,
+      editorMode: "blocks",
+      rawSource: "<section>\n  <h1>ご自宅・店舗の EV 充電設備を安心施工</h1>\n  <p>現地調査から分電盤の増設・専用回路工事まで、第一種電気工事士が一貫対応します。</p>\n</section>",
+      headScript: "",
+      embedHtml: "",
+      updatedBy: "admin-apk",
+      updatedAt: now,
+      blocks: [
+        {
+          id: "b-hero-1",
+          type: "HERO",
+          heading: "ご自宅・店舗の EV 充電設備を安心施工",
+          body: "現地調査から分電盤の増設・専用回路工事まで、第一種電気工事士が一貫対応します。",
+          primaryLabel: "無料見積りを相談する",
+          primaryHref: "/#quote-form",
+          items: [],
+        },
+        {
+          id: "b-feat-1",
+          type: "FEATURES",
+          heading: "選ばれる理由",
+          body: "",
+          primaryLabel: "",
+          primaryHref: "",
+          items: [
+            "最短1日で施工完了|200V専用コンセント・ウォールボックス各種に対応",
+            "補助金申請サポート|国の充電インフラ補助金向けの書類作成もお手伝い",
+            "明朗会計|事前調査後に確定お見積りをご提示します",
+          ],
+        },
+      ],
+    },
+    {
+      host: "gc2223.com",
+      path: "/about/company",
+      directory: "/about",
+      slug: "company",
+      title: "会社案内・対応エリア",
+      theme: "warm-craft",
+      published: false,
+      editorMode: "blocks",
+      rawSource: "<h2>満電気工事について</h2>\n<p>地域の住宅・店舗・工場向けに、安全第一で確実な電気設備工事をご提供しています。</p>",
+      headScript: "",
+      embedHtml: "",
+      updatedBy: "admin-apk",
+      updatedAt: now,
+      blocks: [
+        {
+          id: "b-text-1",
+          type: "TEXT",
+          heading: "満電気工事について",
+          body: "地域の住宅・店舗・工場向けに、安全第一で確実な電気設備工事をご提供しています。",
+          primaryLabel: "",
+          primaryHref: "",
+          items: [],
+        },
+      ],
+    },
+    {
+      host: "gc2223.com",
+      path: "/contact/quote",
+      directory: "/contact",
+      slug: "quote",
+      title: "お問い合わせ・お見積り",
+      theme: "clean-light",
+      published: false,
+      editorMode: "blocks",
+      rawSource: "<h2>Web からお見積り依頼</h2>\n<p>送信内容はメール窓口 (MITSURU-DENKI@gc2223.com) へ直接届きます。</p>",
+      headScript: "",
+      embedHtml: "",
+      updatedBy: "admin-apk",
+      updatedAt: now,
+      blocks: [
+        {
+          id: "b-form-1",
+          type: "CONTACT_FORM",
+          heading: "Web からお見積り依頼",
+          body: "送信内容はメール窓口 (MITSURU-DENKI@gc2223.com) へ直接届きます。",
+          primaryLabel: "お見積りを送信する",
+          primaryHref: "/api/quote",
+          items: [],
+        },
+      ],
+    },
+  ];
+}
+
+export function normalizeSitePath(rawPath) {
+  let clean = String(rawPath || "").trim().toLowerCase();
+  if (!clean) return null;
+  clean = clean.replace(/\\/g, "/");
+  if (!clean.startsWith("/")) clean = `/${clean}`;
+  clean = clean.replace(/\/+/g, "/");
+  if (clean.length > 1) clean = clean.replace(/\/+$/, "");
+  if (clean.includes("..")) return null;
+  if (clean !== "/" && !/^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+){0,5}$/.test(clean)) {
+    return null;
+  }
+  for (const prefix of RESERVED_SITE_PREFIXES) {
+    if (clean === prefix || clean.startsWith(`${prefix}/`)) {
+      return null;
+    }
+  }
+  return clean;
+}
+
+function deriveDirectoryAndSlug(normPath) {
+  if (normPath === "/") {
+    return { directory: "/", slug: "index" };
+  }
+  const idx = normPath.lastIndexOf("/");
+  const directory = idx <= 0 ? "/" : normPath.slice(0, idx);
+  const slug = normPath.slice(idx + 1);
+  return { directory, slug };
+}
+
+function sanitizeSiteHref(rawHref) {
+  const href = String(rawHref || "").trim();
+  if (!href) return "#";
+  if (href.startsWith("/") || href.startsWith("#") || /^https?:\/\//i.test(href) || /^mailto:/i.test(href)) {
+    return href;
+  }
+  return "#";
+}
+
+function normalizeSiteBlocks(rawBlocks) {
+  if (!Array.isArray(rawBlocks)) return [];
+  const allowedTypes = new Set(["HERO", "TEXT", "FEATURES", "CTA", "CONTACT_FORM"]);
+  return rawBlocks.slice(0, 24).map((b, idx) => {
+    const type = allowedTypes.has(String(b?.type || "").toUpperCase())
+      ? String(b.type).toUpperCase()
+      : "TEXT";
+    return {
+      id: String(b?.id || `blk-${idx + 1}`).slice(0, 64),
+      type,
+      heading: String(b?.heading || "").slice(0, 200),
+      body: String(b?.body || "").slice(0, 4000),
+      primaryLabel: String(b?.primaryLabel || "").slice(0, 100),
+      primaryHref: String(b?.primaryHref || "").slice(0, 240),
+      items: Array.isArray(b?.items)
+        ? b.items.slice(0, 12).map((item) => String(item || "").slice(0, 240)).filter(Boolean)
+        : [],
+    };
+  });
+}
+
+function hydrateSitePageRecord(raw) {
+  const host = normalizeSiteHost(raw?.host || "gc2223.com") || "gc2223.com";
+  const path = normalizeSitePath(raw?.path) || "/";
+  const { directory, slug } = deriveDirectoryAndSlug(path);
+  const blocks = normalizeSiteBlocks(raw?.blocks);
+  const rawSource = String(raw?.rawSource || "").slice(0, 32000);
+  const editorMode = raw?.editorMode === "text" || (raw?.editorMode !== "blocks" && rawSource && blocks.length === 0)
+    ? "text"
+    : "blocks";
+  return {
+    host,
+    path,
+    directory: raw?.directory || directory,
+    slug: raw?.slug || slug,
+    title: String(raw?.title || slug).slice(0, 160),
+    theme: ["clean-light", "dark-tech", "warm-craft"].includes(String(raw?.theme || ""))
+      ? String(raw.theme)
+      : "clean-light",
+    published: Boolean(raw?.published),
+    editorMode,
+    rawSource,
+    headScript: String(raw?.headScript || "").slice(0, 16000),
+    embedHtml: String(raw?.embedHtml || "").slice(0, 24000),
+    updatedBy: raw?.updatedBy === "agent-mcp" ? "agent-mcp" : "admin-apk",
+    updatedAt: String(raw?.updatedAt || ""),
+    blocks,
+  };
+}
+
+async function loadSiteTreePages(env) {
+  const existing = await orchKvGetJson(env, SITE_TREE_KV_KEY, null);
+  if (Array.isArray(existing) && existing.length > 0) {
+    return existing.map(hydrateSitePageRecord);
+  }
+  const seeded = defaultSeedSitePages().map(hydrateSitePageRecord);
+  await orchKvPut(env, SITE_TREE_KV_KEY, seeded);
+  return seeded;
+}
+
+async function buildSiteDirectoryResponse(env, dirFilter = "", hostFilter = "") {
+  const pages = await loadSiteTreePages(env);
+  const normHostFilter = hostFilter ? normalizeSiteHost(hostFilter) : "";
+  const filterNorm = dirFilter ? normalizeSitePath(dirFilter) : "";
+  const filtered = pages.filter((p) => {
+    const pageHost = p.host || "gc2223.com";
+    if (normHostFilter && pageHost !== normHostFilter) return false;
+    if (filterNorm && !(p.directory === filterNorm || p.path === filterNorm || p.path.startsWith(`${filterNorm}/`))) {
+      return false;
+    }
+    return true;
+  });
+
+  const hostsSet = new Set(DEFAULT_SITE_HOSTS);
+  for (const p of pages) {
+    hostsSet.add(p.host || "gc2223.com");
+  }
+  const hosts = Array.from(hostsSet).sort((a, b) => {
+    if (a === "gc2223.com") return -1;
+    if (b === "gc2223.com") return 1;
+    return a.localeCompare(b);
+  });
+
+  const folderMap = new Map();
+  for (const page of filtered) {
+    const dir = page.directory || "/";
+    if (!folderMap.has(dir)) {
+      folderMap.set(dir, []);
+    }
+    folderMap.get(dir).push(page);
+  }
+  const folders = Array.from(folderMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([directory, dirPages]) => ({
+      directory,
+      pageCount: dirPages.length,
+      pages: dirPages.sort((a, b) => `${a.host}${a.path}`.localeCompare(`${b.host}${b.path}`)),
+    }));
+
+  return {
+    ok: true,
+    totalPages: filtered.length,
+    hosts,
+    folders,
+    pages: [...filtered].sort((a, b) => `${a.host}${a.path}`.localeCompare(`${b.host}${b.path}`)),
+  };
+}
+
+async function upsertSiteTreePage(env, input) {
+  const normHost = normalizeSiteHost(input?.host || "gc2223.com");
+  if (!normHost) {
+    throw new Error("有効なホストを指定してください (例: gc2223.com, dev.gc2223.com)");
+  }
+  const normPath = normalizeSitePath(input?.path);
+  if (!normPath) {
+    throw new Error("有効なディレクトリパスを指定してください (例: /services/ev-charger)");
+  }
+  const title = String(input?.title || "").trim().slice(0, 160);
+  if (!title) {
+    throw new Error("ページタイトルは必須です");
+  }
+  const theme = ["clean-light", "dark-tech", "warm-craft"].includes(String(input?.theme || ""))
+    ? String(input.theme)
+    : "clean-light";
+  const { directory, slug } = deriveDirectoryAndSlug(normPath);
+  const pages = await loadSiteTreePages(env);
+  const idx = pages.findIndex((p) => (p.host || "gc2223.com") === normHost && p.path === normPath);
+  const blocks = normalizeSiteBlocks(input?.blocks);
+  const rawSource = String(input?.rawSource || "").slice(0, 32000);
+  const editorMode = input?.editorMode === "text" || (input?.editorMode !== "blocks" && rawSource.trim().length > 0 && blocks.length === 0)
+    ? "text"
+    : "blocks";
+
+  const record = {
+    host: normHost,
+    path: normPath,
+    directory,
+    slug,
+    title,
+    theme,
+    published: Boolean(input?.published),
+    editorMode,
+    rawSource,
+    headScript: String(input?.headScript || "").slice(0, 16000),
+    embedHtml: String(input?.embedHtml || "").slice(0, 24000),
+    updatedBy: input?.updatedBy === "agent-mcp" ? "agent-mcp" : "admin-apk",
+    updatedAt: new Date().toISOString(),
+    blocks,
+  };
+  const next = [...pages];
+  if (idx >= 0) {
+    next[idx] = record;
+  } else {
+    next.push(record);
+  }
+  await orchKvPut(env, SITE_TREE_KV_KEY, next);
+  return record;
+}
+
+async function deleteSiteTreePage(env, rawPath, rawHost = "gc2223.com") {
+  const normHost = normalizeSiteHost(rawHost || "gc2223.com");
+  const normPath = normalizeSitePath(rawPath);
+  if (!normPath || !normHost) {
+    return { ok: false, error: "Invalid site host or path" };
+  }
+  const pages = await loadSiteTreePages(env);
+  const next = pages.filter((p) => !((p.host || "gc2223.com") === normHost && p.path === normPath));
+  if (next.length === pages.length) {
+    return { ok: false, error: `Page not found: ${normHost}${normPath}` };
+  }
+  await orchKvPut(env, SITE_TREE_KV_KEY, next);
+  return { ok: true, deletedHost: normHost, deletedPath: normPath };
+}
+
+function renderRawTextOrHtmlContent(rawSource, palette) {
+  const trimmed = String(rawSource || "").trim();
+  if (!trimmed) return "";
+  if (/<[a-z][\s\S]*>/i.test(trimmed)) {
+    return `<article style="background:${palette.surface};border:1px solid ${palette.border};border-radius:16px;padding:24px;margin-bottom:18px;line-height:1.75;">${trimmed}</article>`;
+  }
+  const paragraphs = trimmed
+    .split(/\n{2,}/)
+    .map((chunk) => {
+      const lines = chunk.split("\n").map((l) => l.trimEnd());
+      if (lines[0]?.startsWith("# ")) {
+        const rest = lines.slice(1).map((l) => escapeHtml(l)).join("<br>");
+        return `<h1 style="margin:0 0 12px;font-size:26px;">${escapeHtml(lines[0].slice(2))}</h1>${rest ? `<p style="margin:0 0 12px;color:${palette.muted};">${rest}</p>` : ""}`;
+      }
+      if (lines[0]?.startsWith("## ")) {
+        const rest = lines.slice(1).map((l) => escapeHtml(l)).join("<br>");
+        return `<h2 style="margin:0 0 10px;font-size:20px;">${escapeHtml(lines[0].slice(3))}</h2>${rest ? `<p style="margin:0 0 12px;color:${palette.muted};">${rest}</p>` : ""}`;
+      }
+      return `<p style="margin:0 0 14px;color:${palette.muted};line-height:1.75;">${lines.map((l) => escapeHtml(l)).join("<br>")}</p>`;
+    })
+    .join("");
+  return `<article style="background:${palette.surface};border:1px solid ${palette.border};border-radius:16px;padding:24px;margin-bottom:18px;">${paragraphs}</article>`;
+}
+
+function defaultSeedSiteGlobals() {
+  return [
+    {
+      scope: "*",
+      siteBrandName: "満電気工事 (gc2223.com)",
+      announcementBanner: "",
+      headerLinks: [
+        { label: "EV充電工事", href: "/services/ev-charger" },
+        { label: "会社案内", href: "/about/company" },
+        { label: "無料見積り", href: "/contact/quote" },
+      ],
+      headerHtml: "",
+      footerHtml: "<div style=\"text-align:center;font-size:13px;opacity:0.8;\">© 2026 満電気工事 / gc2223.com</div>",
+      globalHeadScript: "",
+      globalBodyScript: "",
+      updatedBy: "admin-apk",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+  ];
+}
+
+function hydrateSiteGlobalsRecord(raw) {
+  const scope = normalizeSiteScope(raw?.scope || "*") || "*";
+  const rawLinks = Array.isArray(raw?.headerLinks) ? raw.headerLinks : [];
+  const headerLinks = rawLinks
+    .slice(0, 12)
+    .map((item) => ({
+      label: String(item?.label || "").trim().slice(0, 80),
+      href: sanitizeSiteHref(item?.href || "#").slice(0, 240),
+    }))
+    .filter((item) => item.label.length > 0);
+  return {
+    scope,
+    siteBrandName: String(raw?.siteBrandName || "").trim().slice(0, 120),
+    announcementBanner: String(raw?.announcementBanner || "").slice(0, 2000),
+    headerLinks,
+    headerHtml: String(raw?.headerHtml || "").slice(0, 16000),
+    footerHtml: String(raw?.footerHtml || "").slice(0, 16000),
+    globalHeadScript: String(raw?.globalHeadScript || "").slice(0, 16000),
+    globalBodyScript: String(raw?.globalBodyScript || "").slice(0, 24000),
+    updatedBy: raw?.updatedBy === "agent-mcp" ? "agent-mcp" : "admin-apk",
+    updatedAt: String(raw?.updatedAt || ""),
+  };
+}
+
+async function loadSiteGlobalsList(env) {
+  const existing = await orchKvGetJson(env, SITE_GLOBALS_KV_KEY, null);
+  if (Array.isArray(existing) && existing.length > 0) {
+    return existing.map(hydrateSiteGlobalsRecord);
+  }
+  const seeded = defaultSeedSiteGlobals().map(hydrateSiteGlobalsRecord);
+  await orchKvPut(env, SITE_GLOBALS_KV_KEY, seeded);
+  return seeded;
+}
+
+async function upsertSiteGlobals(env, input) {
+  const scope = normalizeSiteScope(input?.scope || "*");
+  if (!scope) {
+    throw new Error("有効な適用スコープを指定してください ('*' または gc2223.com / *.gc2223.com)");
+  }
+  const list = await loadSiteGlobalsList(env);
+  const idx = list.findIndex((g) => g.scope === scope);
+  const record = hydrateSiteGlobalsRecord({
+    ...(idx >= 0 ? list[idx] : {}),
+    ...input,
+    scope,
+    updatedBy: input?.updatedBy === "agent-mcp" ? "agent-mcp" : "admin-apk",
+    updatedAt: new Date().toISOString(),
+  });
+  const next = [...list];
+  if (idx >= 0) {
+    next[idx] = record;
+  } else {
+    next.push(record);
+  }
+  await orchKvPut(env, SITE_GLOBALS_KV_KEY, next);
+  return record;
+}
+
+function resolveEffectiveSiteGlobals(globalsList = [], pageHost = "gc2223.com") {
+  const globalWildcard = globalsList.find((g) => g.scope === "*") || defaultSeedSiteGlobals()[0];
+  const hostSpecific = globalsList.find((g) => g.scope === pageHost);
+  if (!hostSpecific) return globalWildcard;
+  return {
+    scope: pageHost,
+    siteBrandName: hostSpecific.siteBrandName || globalWildcard.siteBrandName || "",
+    announcementBanner: hostSpecific.announcementBanner || globalWildcard.announcementBanner || "",
+    headerLinks: hostSpecific.headerLinks?.length > 0 ? hostSpecific.headerLinks : (globalWildcard.headerLinks || []),
+    headerHtml: [globalWildcard.headerHtml, hostSpecific.headerHtml].filter(Boolean).join("\n"),
+    footerHtml: hostSpecific.footerHtml || globalWildcard.footerHtml || "",
+    globalHeadScript: [globalWildcard.globalHeadScript, hostSpecific.globalHeadScript].filter(Boolean).join("\n"),
+    globalBodyScript: [globalWildcard.globalBodyScript, hostSpecific.globalBodyScript].filter(Boolean).join("\n"),
+    updatedBy: hostSpecific.updatedBy || globalWildcard.updatedBy || "admin-apk",
+    updatedAt: hostSpecific.updatedAt || globalWildcard.updatedAt || "",
+  };
+}
+
+export function renderSitePageHtml(page, allPages = [], isPreview = false, resolvedGlobals = null) {
+  const palette = page.theme === "dark-tech"
+    ? { bg: "#090d16", surface: "#111827", text: "#f1f5f9", muted: "#94a3b8", accent: "#22d3ee", border: "#1f2937", btnText: "#042028" }
+    : page.theme === "warm-craft"
+      ? { bg: "#faf6f0", surface: "#ffffff", text: "#1c1917", muted: "#57534e", accent: "#b45309", border: "#e7e0d6", btnText: "#ffffff" }
+      : { bg: "#f4f7fb", surface: "#ffffff", text: "#0f172a", muted: "#475569", accent: "#0284c7", border: "#dbe4ee", btnText: "#ffffff" };
+
+  const pageHost = page.host || "gc2223.com";
+  const hostQuery = pageHost !== "gc2223.com" ? `&host=${encodeURIComponent(pageHost)}` : "";
+  const globals = resolvedGlobals || {};
+
+  const globalLinksHtml = Array.isArray(globals.headerLinks)
+    ? globals.headerLinks.map((lnk) => {
+        const href = sanitizeSiteHref(lnk.href || "#");
+        const resolvedHref = isPreview && href.startsWith("/") && !href.startsWith("/site/") && !href.startsWith("/api/")
+          ? `/site${href}?preview=1${hostQuery}`
+          : href;
+        const activeStyle = href === page.path ? `font-weight:700;color:${palette.accent};` : `color:${palette.muted};`;
+        return `<a href="${escapeHtml(resolvedHref)}" style="text-decoration:none;font-size:14px;${activeStyle}">${escapeHtml(lnk.label)}</a>`;
+      })
+    : [];
+
+  const seenHrefs = new Set(Array.isArray(globals.headerLinks) ? globals.headerLinks.map((l) => l.href) : []);
+  const siblingLinksHtml = allPages
+    .filter((p) => (p.host || "gc2223.com") === pageHost && (p.published || isPreview) && !seenHrefs.has(p.path))
+    .slice(0, 8)
+    .map((p) => {
+      const activeStyle = p.path === page.path ? `font-weight:700;color:${palette.accent};` : `color:${palette.muted};`;
+      const href = isPreview ? `/site${p.path}?preview=1${hostQuery}` : p.path;
+      return `<a href="${escapeHtml(href)}" style="text-decoration:none;font-size:14px;${activeStyle}">${escapeHtml(p.title)}</a>`;
+    });
+
+  const navLinks = [...globalLinksHtml, ...siblingLinksHtml].join("");
+
+  const renderedBlocks = (page.blocks || []).map((b) => {
+    const h = escapeHtml(b.heading || "");
+    const bodyHtml = escapeHtml(b.body || "").replace(/\n/g, "<br>");
+    const btnLabel = escapeHtml(b.primaryLabel || "詳しく見る");
+    const btnHref = escapeHtml(sanitizeSiteHref(b.primaryHref || "#"));
+    switch (b.type) {
+      case "HERO":
+        return `<section style="background:${palette.surface};border:1px solid ${palette.border};border-radius:18px;padding:28px 24px;margin-bottom:18px;">
+          <div style="font-size:12px;color:${palette.accent};font-weight:700;margin-bottom:8px;">${escapeHtml(page.directory)}</div>
+          <h1 style="margin:0 0 12px;font-size:28px;line-height:1.3;">${h || escapeHtml(page.title)}</h1>
+          <p style="margin:0 0 18px;color:${palette.muted};line-height:1.7;">${bodyHtml}</p>
+          ${b.primaryLabel ? `<a href="${btnHref}" style="display:inline-block;background:${palette.accent};color:${palette.btnText};padding:12px 20px;border-radius:12px;font-weight:700;text-decoration:none;">${btnLabel}</a>` : ""}
+        </section>`;
+      case "FEATURES": {
+        const cards = (b.items || []).map((line) => {
+          const [t, d] = String(line).split("|");
+          return `<div style="background:${palette.surface};border:1px solid ${palette.border};border-radius:14px;padding:16px;">
+            <div style="font-weight:700;margin-bottom:6px;color:${palette.accent};">${escapeHtml(t || line)}</div>
+            ${d ? `<div style="font-size:14px;color:${palette.muted};line-height:1.6;">${escapeHtml(d)}</div>` : ""}
+          </div>`;
+        }).join("");
+        return `<section style="margin-bottom:18px;">
+          ${h ? `<h2 style="font-size:20px;margin:0 0 12px;">${h}</h2>` : ""}
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">${cards}</div>
+        </section>`;
+      }
+      case "CTA":
+        return `<section style="background:${palette.surface};border:2px solid ${palette.accent};border-radius:16px;padding:22px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;">
+          <div>
+            ${h ? `<h2 style="margin:0 0 6px;font-size:20px;">${h}</h2>` : ""}
+            <p style="margin:0;color:${palette.muted};">${bodyHtml}</p>
+          </div>
+          <a href="${btnHref}" style="background:${palette.accent};color:${palette.btnText};padding:12px 22px;border-radius:12px;font-weight:700;text-decoration:none;">${btnLabel}</a>
+        </section>`;
+      case "CONTACT_FORM":
+        return `<section style="background:${palette.surface};border:1px solid ${palette.border};border-radius:16px;padding:22px;margin-bottom:18px;">
+          <h2 style="margin:0 0 8px;font-size:20px;">${h || "お問い合わせ"}</h2>
+          <p style="margin:0 0 14px;color:${palette.muted};">${bodyHtml}</p>
+          <form method="POST" action="${btnHref === "#" ? "/api/quote" : btnHref}" style="display:grid;gap:10px;">
+            <input name="name" placeholder="お名前" required style="padding:10px 12px;border-radius:10px;border:1px solid ${palette.border};" />
+            <input name="email" type="email" placeholder="メールアドレス" required style="padding:10px 12px;border-radius:10px;border:1px solid ${palette.border};" />
+            <textarea name="details" rows="3" placeholder="ご相談内容" required style="padding:10px 12px;border-radius:10px;border:1px solid ${palette.border};"></textarea>
+            <button type="submit" style="background:${palette.accent};color:${palette.btnText};border:none;padding:12px 18px;border-radius:10px;font-weight:700;cursor:pointer;">${btnLabel}</button>
+          </form>
+        </section>`;
+      default:
+        return `<section style="background:${palette.surface};border:1px solid ${palette.border};border-radius:16px;padding:20px;margin-bottom:18px;">
+          ${h ? `<h2 style="margin:0 0 10px;font-size:20px;">${h}</h2>` : ""}
+          <p style="margin:0;color:${palette.muted};line-height:1.75;">${bodyHtml}</p>
+        </section>`;
+    }
+  }).join("");
+
+  const useTextEditor = page.editorMode === "text" || (!renderedBlocks && String(page.rawSource || "").trim().length > 0);
+  const mainBodyHtml = useTextEditor
+    ? renderRawTextOrHtmlContent(page.rawSource, palette) || renderedBlocks
+    : renderedBlocks;
+
+  const brandLabel = String(globals.siteBrandName || "").trim() || pageHost;
+  const globalHeadBlock = globals.globalHeadScript ? `\n  ${globals.globalHeadScript}\n` : "";
+  const pageHeadBlock = page.headScript ? `\n  ${page.headScript}\n` : "";
+  const announcementBlock = globals.announcementBanner
+    ? `\n  <div class="gc-global-announcement" style="background:${palette.accent};color:${palette.btnText};text-align:center;padding:8px 16px;font-size:13px;font-weight:700;">${globals.announcementBanner}</div>`
+    : "";
+  const globalHeaderSlot = globals.headerHtml
+    ? `\n  <div class="gc-global-header-slot" style="max-width:920px;margin:14px auto 0;padding:0 16px;">${globals.headerHtml}</div>`
+    : "";
+  const embedHtmlBlock = page.embedHtml ? `\n  <div class="gc-embed-slot" style="max-width:920px;margin:0 auto 32px;padding:0 16px;">${page.embedHtml}</div>\n` : "";
+  const globalFooterBlock = globals.footerHtml
+    ? `\n  <footer class="gc-global-footer" style="border-top:1px solid ${palette.border};background:${palette.surface};padding:24px 20px;margin-top:32px;"><div style="max-width:920px;margin:0 auto;">${globals.footerHtml}</div></footer>`
+    : "";
+  const globalBodyScriptBlock = globals.globalBodyScript ? `\n  ${globals.globalBodyScript}\n` : "";
+
+  return `<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(page.title)} | ${escapeHtml(brandLabel)}</title>${globalHeadBlock}${pageHeadBlock}
+</head>
+<body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:${palette.bg};color:${palette.text};">${announcementBlock}
+  <header style="border-bottom:1px solid ${palette.border};background:${palette.surface};padding:14px 20px;">
+    <div style="max-width:920px;margin:0 auto;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
+      <a href="/" style="font-weight:800;font-size:16px;color:${palette.text};text-decoration:none;">${escapeHtml(brandLabel)}</a>
+      <nav style="display:flex;flex-wrap:wrap;gap:14px;">${navLinks}</nav>
+    </div>
+  </header>${globalHeaderSlot}
+  ${isPreview && !page.published ? `<div style="background:#f59e0b;color:#111827;text-align:center;padding:8px 12px;font-size:13px;font-weight:700;">下書きプレビュー (${escapeHtml(pageHost)}${escapeHtml(page.path)})</div>` : ""}
+  <main style="max-width:920px;margin:24px auto;padding:0 16px 24px;">
+    ${mainBodyHtml || `<div style="padding:24px;background:${palette.surface};border-radius:16px;border:1px solid ${palette.border};"><h1>${escapeHtml(page.title)}</h1></div>`}
+  </main>${embedHtmlBlock}${globalFooterBlock}${globalBodyScriptBlock}
+</body>
+</html>`;
+}
+
+// ============================================================================
 // Worker Fetch Entrypoint
 // ============================================================================
 
@@ -4818,6 +5649,21 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
     return htmlResponse(renderAdminWebConsoleHtml());
   }
 
+  if (request.method === "GET" && (path === "/site" || path.startsWith("/site/"))) {
+    const subPath = path === "/site" ? "/" : path.slice("/site".length);
+    const normSub = normalizeSitePath(subPath);
+    const requestedHost = normalizeSiteHost(url.searchParams.get("host") || (isDevPortalHost ? "gc2223.com" : host)) || "gc2223.com";
+    if (normSub) {
+      const [pages, globalsList] = await Promise.all([loadSiteTreePages(env), loadSiteGlobalsList(env)]);
+      const isPreview = url.searchParams.get("preview") === "1";
+      const page = pages.find((p) => (p.host || "gc2223.com") === requestedHost && p.path === normSub && (p.published || isPreview));
+      if (page) {
+        const effectiveGlobals = resolveEffectiveSiteGlobals(globalsList, requestedHost);
+        return htmlResponse(renderSitePageHtml(page, pages, isPreview, effectiveGlobals));
+      }
+    }
+  }
+
   if (request.method === "POST" && path === "/api/quote") {
     return handleMitsuruQuotePost(request, env, fetchImpl);
   }
@@ -4927,6 +5773,61 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
       const status = action === "approve" ? "APPROVED" : "REVOKED";
       const updated = await upsertRegistrationRecord(env, { candidateAccount: account, status });
       return jsonResponse({ ok: true, registration: updated });
+    }
+    if (request.method === "GET" && path === "/v1/admin/pages") {
+      const dir = url.searchParams.get("directory") || "";
+      const targetHost = url.searchParams.get("host") || "";
+      const [tree, globalsList] = await Promise.all([
+        buildSiteDirectoryResponse(env, dir, targetHost),
+        loadSiteGlobalsList(env),
+      ]);
+      return jsonResponse({ ...tree, globalsList });
+    }
+    if (request.method === "POST" && path === "/v1/admin/pages") {
+      let body;
+      try {
+        body = await parseFormOrJsonBody(request);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid JSON payload" }, 400);
+      }
+      try {
+        const saved = await upsertSiteTreePage(env, { ...body, updatedBy: "admin-apk" });
+        const tree = await buildSiteDirectoryResponse(env);
+        return jsonResponse({ ok: true, page: saved, hosts: tree.hosts, folders: tree.folders, pages: tree.pages });
+      } catch (e) {
+        return jsonResponse({ ok: false, error: e.message || "Failed to save site page" }, 400);
+      }
+    }
+    if (request.method === "DELETE" && path === "/v1/admin/pages") {
+      const targetPath = url.searchParams.get("path") || "";
+      const targetHost = url.searchParams.get("host") || "gc2223.com";
+      const res = await deleteSiteTreePage(env, targetPath, targetHost);
+      if (!res.ok) {
+        return jsonResponse(res, 404);
+      }
+      const tree = await buildSiteDirectoryResponse(env);
+      return jsonResponse({ ...res, hosts: tree.hosts, folders: tree.folders, pages: tree.pages });
+    }
+    if (request.method === "GET" && path === "/v1/admin/site-globals") {
+      const globalsList = await loadSiteGlobalsList(env);
+      const scope = url.searchParams.get("scope") || "";
+      const effective = scope ? resolveEffectiveSiteGlobals(globalsList, scope === "*" ? "gc2223.com" : scope) : null;
+      return jsonResponse({ ok: true, globalsList, effective });
+    }
+    if (request.method === "POST" && path === "/v1/admin/site-globals") {
+      let body;
+      try {
+        body = await parseFormOrJsonBody(request);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid JSON payload" }, 400);
+      }
+      try {
+        const saved = await upsertSiteGlobals(env, { ...body, updatedBy: "admin-apk" });
+        const globalsList = await loadSiteGlobalsList(env);
+        return jsonResponse({ ok: true, globals: saved, globalsList });
+      } catch (e) {
+        return jsonResponse({ ok: false, error: e.message || "Failed to save site globals" }, 400);
+      }
     }
     return jsonResponse({ ok: false, error: "Not Found", path }, 404);
   }
@@ -6268,6 +7169,18 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
     }
     const out = await handleJsonRpcMethod(rpcPayload, caller, request, fetchImpl, env);
     return jsonResponse(out.payload, out.status, sessionHeaders);
+  }
+
+  if (request.method === "GET") {
+    const normPublicPath = normalizeSitePath(path);
+    if (normPublicPath && normPublicPath !== "/") {
+      const [pages, globalsList] = await Promise.all([loadSiteTreePages(env), loadSiteGlobalsList(env)]);
+      const publishedPage = pages.find((p) => (p.host || "gc2223.com") === host && p.path === normPublicPath && p.published);
+      if (publishedPage) {
+        const effectiveGlobals = resolveEffectiveSiteGlobals(globalsList, host);
+        return htmlResponse(renderSitePageHtml(publishedPage, pages, false, effectiveGlobals));
+      }
+    }
   }
 
   return jsonResponse({ ok: false, error: "Not Found", path }, 404, rateHeaders);

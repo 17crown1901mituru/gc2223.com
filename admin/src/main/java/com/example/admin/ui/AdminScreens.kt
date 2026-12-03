@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -84,6 +85,12 @@ import com.example.admin.model.AdminCredentials
 import com.example.admin.model.AdminMailboxMessage
 import com.example.admin.model.AdminTab
 import com.example.admin.model.AdminUiState
+import com.example.admin.model.SiteBlock
+import com.example.admin.model.SiteBlockType
+import com.example.admin.model.SiteEditorMode
+import com.example.admin.model.SiteGlobals
+import com.example.admin.model.SitePage
+import com.example.admin.model.SiteThemePreset
 
 @Composable
 fun AdminLockScreen(
@@ -230,10 +237,32 @@ fun AdminHubScreen(
     onDecideRegistration: (account: String, action: String) -> Unit,
     onSaveCredentials: (AdminCredentials) -> Unit,
     onResetPasscodeLock: () -> Unit,
+    onSelectSiteHost: (String) -> Unit = {},
+    onAddCustomSiteHost: (String) -> Unit = {},
+    onNavigateSiteDirectory: (String) -> Unit = {},
+    onNavigateUpSiteDirectory: () -> Unit = {},
+    onRefreshSiteTree: () -> Unit = {},
+    onCreateSitePage: (host: String, directory: String, slug: String, title: String, editorMode: SiteEditorMode) -> Unit = { _, _, _, _, _ -> },
+    onOpenSitePageForEdit: (SitePage) -> Unit = {},
+    onCloseSitePageEditor: () -> Unit = {},
+    onUpdateSitePageMeta: (title: String, theme: SiteThemePreset, published: Boolean) -> Unit = { _, _, _ -> },
+    onUpdateSitePageSource: (rawSource: String?, headScript: String?, embedHtml: String?, editorMode: SiteEditorMode?) -> Unit = { _, _, _, _ -> },
+    onAddSiteBlock: (SiteBlockType) -> Unit = {},
+    onMoveSiteBlock: (blockId: String, delta: Int) -> Unit = { _, _ -> },
+    onUpdateSiteBlock: (SiteBlock) -> Unit = {},
+    onRemoveSiteBlock: (blockId: String) -> Unit = {},
+    onSaveEditingSitePage: () -> Unit = {},
+    onDeleteSitePage: (host: String, path: String) -> Unit = { _, _ -> },
+    onOpenSiteGlobalsEditor: (String) -> Unit = {},
+    onCloseSiteGlobalsEditor: () -> Unit = {},
+    onSelectSiteGlobalsScope: (String) -> Unit = {},
+    onUpdateSiteGlobals: (SiteGlobals) -> Unit = {},
+    onSaveSiteGlobals: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     var showAddInboxDialog by remember { mutableStateOf(false) }
     var showComposeDialog by remember { mutableStateOf(false) }
+    var showCreateSitePageDialog by remember { mutableStateOf(false) }
     var replyTargetMessage by remember { mutableStateOf<AdminMailboxMessage?>(null) }
 
     Scaffold(
@@ -273,6 +302,13 @@ fun AdminHubScreen(
                     modifier = Modifier.testTag("admin_compose_mail_fab")
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = "新規メール作成")
+                }
+            } else if (state.activeTab == AdminTab.SITE_BUILDER && state.editingSitePage == null && state.editingSiteGlobals == null) {
+                FloatingActionButton(
+                    onClick = { showCreateSitePageDialog = true },
+                    modifier = Modifier.testTag("admin_create_site_page_fab")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "新規ファイル作成")
                 }
             }
         }
@@ -335,6 +371,27 @@ fun AdminHubScreen(
                                 onRemoveManualInbox = onRemoveManualInbox,
                                 onRefreshMailbox = onRefreshMailbox,
                                 onReplyMessage = { replyTargetMessage = it },
+                                onSelectSiteHost = onSelectSiteHost,
+                                onAddCustomSiteHost = onAddCustomSiteHost,
+                                onNavigateSiteDirectory = onNavigateSiteDirectory,
+                                onNavigateUpSiteDirectory = onNavigateUpSiteDirectory,
+                                onRefreshSiteTree = onRefreshSiteTree,
+                                onOpenNewSitePageDialog = { showCreateSitePageDialog = true },
+                                onOpenSitePageForEdit = onOpenSitePageForEdit,
+                                onCloseSitePageEditor = onCloseSitePageEditor,
+                                onUpdateSitePageMeta = onUpdateSitePageMeta,
+                                onUpdateSitePageSource = onUpdateSitePageSource,
+                                onAddSiteBlock = onAddSiteBlock,
+                                onMoveSiteBlock = onMoveSiteBlock,
+                                onUpdateSiteBlock = onUpdateSiteBlock,
+                                onRemoveSiteBlock = onRemoveSiteBlock,
+                                onSaveEditingSitePage = onSaveEditingSitePage,
+                                onDeleteSitePage = onDeleteSitePage,
+                                onOpenSiteGlobalsEditor = onOpenSiteGlobalsEditor,
+                                onCloseSiteGlobalsEditor = onCloseSiteGlobalsEditor,
+                                onSelectSiteGlobalsScope = onSelectSiteGlobalsScope,
+                                onUpdateSiteGlobals = onUpdateSiteGlobals,
+                                onSaveSiteGlobals = onSaveSiteGlobals,
                                 onRefreshOverview = onRefreshOverview,
                                 onCheckCloudflareTunnelsLive = onCheckCloudflareTunnelsLive,
                                 onDecideRegistration = onDecideRegistration,
@@ -353,6 +410,27 @@ fun AdminHubScreen(
                             onRemoveManualInbox = onRemoveManualInbox,
                             onRefreshMailbox = onRefreshMailbox,
                             onReplyMessage = { replyTargetMessage = it },
+                            onSelectSiteHost = onSelectSiteHost,
+                            onAddCustomSiteHost = onAddCustomSiteHost,
+                            onNavigateSiteDirectory = onNavigateSiteDirectory,
+                            onNavigateUpSiteDirectory = onNavigateUpSiteDirectory,
+                            onRefreshSiteTree = onRefreshSiteTree,
+                            onOpenNewSitePageDialog = { showCreateSitePageDialog = true },
+                            onOpenSitePageForEdit = onOpenSitePageForEdit,
+                            onCloseSitePageEditor = onCloseSitePageEditor,
+                            onUpdateSitePageMeta = onUpdateSitePageMeta,
+                            onUpdateSitePageSource = onUpdateSitePageSource,
+                            onAddSiteBlock = onAddSiteBlock,
+                            onMoveSiteBlock = onMoveSiteBlock,
+                            onUpdateSiteBlock = onUpdateSiteBlock,
+                            onRemoveSiteBlock = onRemoveSiteBlock,
+                            onSaveEditingSitePage = onSaveEditingSitePage,
+                            onDeleteSitePage = onDeleteSitePage,
+                            onOpenSiteGlobalsEditor = onOpenSiteGlobalsEditor,
+                            onCloseSiteGlobalsEditor = onCloseSiteGlobalsEditor,
+                            onSelectSiteGlobalsScope = onSelectSiteGlobalsScope,
+                            onUpdateSiteGlobals = onUpdateSiteGlobals,
+                            onSaveSiteGlobals = onSaveSiteGlobals,
                             onRefreshOverview = onRefreshOverview,
                             onCheckCloudflareTunnelsLive = onCheckCloudflareTunnelsLive,
                             onDecideRegistration = onDecideRegistration,
@@ -488,12 +566,25 @@ fun AdminHubScreen(
             }
         )
     }
+    if (showCreateSitePageDialog) {
+        CreateSitePageDialog(
+            availableHosts = state.siteHosts,
+            defaultHost = state.selectedSiteHost,
+            defaultDirectory = state.currentSiteDirectory,
+            onDismiss = { showCreateSitePageDialog = false },
+            onCreate = { host, dir, slug, title, mode ->
+                showCreateSitePageDialog = false
+                onCreateSitePage(host, dir, slug, title, mode)
+            }
+        )
+    }
 }
 
 @Composable
 private fun AdminTabIcon(tab: AdminTab) {
     val icon = when (tab) {
         AdminTab.MAIL -> Icons.Rounded.Email
+        AdminTab.SITE_BUILDER -> Icons.Rounded.Web
         AdminTab.OPS_CONSOLE -> Icons.Rounded.Tune
         AdminTab.SETTINGS -> Icons.Rounded.Settings
     }
@@ -508,6 +599,27 @@ private fun AdminTabBody(
     onRemoveManualInbox: (String) -> Unit,
     onRefreshMailbox: () -> Unit,
     onReplyMessage: (AdminMailboxMessage) -> Unit,
+    onSelectSiteHost: (String) -> Unit,
+    onAddCustomSiteHost: (String) -> Unit,
+    onNavigateSiteDirectory: (String) -> Unit,
+    onNavigateUpSiteDirectory: () -> Unit,
+    onRefreshSiteTree: () -> Unit,
+    onOpenNewSitePageDialog: () -> Unit,
+    onOpenSitePageForEdit: (SitePage) -> Unit,
+    onCloseSitePageEditor: () -> Unit,
+    onUpdateSitePageMeta: (title: String, theme: SiteThemePreset, published: Boolean) -> Unit,
+    onUpdateSitePageSource: (rawSource: String?, headScript: String?, embedHtml: String?, editorMode: SiteEditorMode?) -> Unit,
+    onAddSiteBlock: (SiteBlockType) -> Unit,
+    onMoveSiteBlock: (blockId: String, delta: Int) -> Unit,
+    onUpdateSiteBlock: (SiteBlock) -> Unit,
+    onRemoveSiteBlock: (blockId: String) -> Unit,
+    onSaveEditingSitePage: () -> Unit,
+    onDeleteSitePage: (host: String, path: String) -> Unit,
+    onOpenSiteGlobalsEditor: (String) -> Unit,
+    onCloseSiteGlobalsEditor: () -> Unit,
+    onSelectSiteGlobalsScope: (String) -> Unit,
+    onUpdateSiteGlobals: (SiteGlobals) -> Unit,
+    onSaveSiteGlobals: () -> Unit,
     onRefreshOverview: () -> Unit,
     onCheckCloudflareTunnelsLive: () -> Unit,
     onDecideRegistration: (String, String) -> Unit,
@@ -523,6 +635,31 @@ private fun AdminTabBody(
             onRemoveManualInbox = onRemoveManualInbox,
             onRefreshMailbox = onRefreshMailbox,
             onReplyMessage = onReplyMessage
+        )
+        AdminTab.SITE_BUILDER -> AdminSiteBuilderTab(
+            state = state,
+            onSelectHost = onSelectSiteHost,
+            onAddCustomHost = onAddCustomSiteHost,
+            onNavigateToDirectory = onNavigateSiteDirectory,
+            onNavigateUpDirectory = onNavigateUpSiteDirectory,
+            onRefreshSiteTree = onRefreshSiteTree,
+            onOpenNewPageDialog = onOpenNewSitePageDialog,
+            onOpenPageForEdit = onOpenSitePageForEdit,
+            onClosePageEditor = onCloseSitePageEditor,
+            onUpdatePageMeta = onUpdateSitePageMeta,
+            onUpdatePageSource = onUpdateSitePageSource,
+            onAddBlock = onAddSiteBlock,
+            onMoveBlock = onMoveSiteBlock,
+            onUpdateBlock = onUpdateSiteBlock,
+            onRemoveBlock = onRemoveSiteBlock,
+            onSavePage = onSaveEditingSitePage,
+            onDeletePage = onDeleteSitePage,
+            onOpenGlobalsEditor = onOpenSiteGlobalsEditor,
+            onCloseGlobalsEditor = onCloseSiteGlobalsEditor,
+            onSelectGlobalsScope = onSelectSiteGlobalsScope,
+            onUpdateGlobals = onUpdateSiteGlobals,
+            onSaveGlobals = onSaveSiteGlobals,
+            onShowMessage = onShowMessage
         )
         AdminTab.OPS_CONSOLE -> AdminOpsConsoleTab(
             state = state,

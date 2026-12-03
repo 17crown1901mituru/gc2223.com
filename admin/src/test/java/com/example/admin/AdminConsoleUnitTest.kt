@@ -141,4 +141,160 @@ class AdminConsoleUnitTest {
         assertEquals(listOf("/v1/admin/overview", "/v1/admin/registrations/decide"), capturedPaths)
         assertEquals(listOf("Bearer adm-key", "Bearer adm-key"), capturedAuth)
     }
+
+    @Test
+    fun siteBuilder_vaultAndNetworkClient_syncSubdomainsNestedPathsScriptsAndGlobals() = runTest {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val vault = AdminSecurityVault(context)
+
+        val initialPages = vault.loadSitePages()
+        assertTrue(initialPages.any { it.path == "/services/ev-charger" && it.published })
+
+        val customPage = com.example.admin.model.SitePage(
+            host = "lp.gc2223.com",
+            path = "/campaign/2026/winter",
+            directory = "/campaign/2026",
+            slug = "winter",
+            title = "冬季蓄電池キャンペーン",
+            theme = com.example.admin.model.SiteThemePreset.DARK_TECH,
+            published = true,
+            editorMode = com.example.admin.model.SiteEditorMode.TEXT,
+            rawSource = "<h1>冬のキャンペーン</h1>",
+            headScript = "<meta name=\"campaign\" content=\"winter\" />",
+            embedHtml = "<div id=\"widget\">相談ボタン</div>",
+            updatedBy = "admin-apk",
+            blocks = emptyList()
+        )
+        vault.saveSitePages(initialPages + customPage)
+        val reloadedPage = vault.loadSitePages().first { it.host == "lp.gc2223.com" && it.path == "/campaign/2026/winter" }
+        assertEquals(com.example.admin.model.SiteEditorMode.TEXT, reloadedPage.editorMode)
+        assertEquals("<meta name=\"campaign\" content=\"winter\" />", reloadedPage.headScript)
+        assertEquals("<div id=\"widget\">相談ボタン</div>", reloadedPage.embedHtml)
+
+        val rootChildren = com.example.admin.model.listSiteDirectoryChildren(vault.loadSitePages(), "lp.gc2223.com", "/")
+        assertEquals(listOf("/campaign"), rootChildren.childDirectories)
+        val nestedChildren = com.example.admin.model.listSiteDirectoryChildren(vault.loadSitePages(), "lp.gc2223.com", "/campaign/2026")
+        assertEquals(listOf("winter"), nestedChildren.files.map { it.slug })
+
+        val globalConfig = com.example.admin.model.SiteGlobals(
+            scope = "*",
+            siteBrandName = "満電気工事 Portal",
+            announcementBanner = "補助金サポート受付中",
+            headerLinks = listOf(com.example.admin.model.SiteGlobalLink("EV充電", "/services/ev-charger")),
+            footerHtml = "<footer>© 満電気工事</footer>",
+            globalHeadScript = "<script>window.__G__=1;</script>",
+            globalBodyScript = "<script>window.__B__=1;</script>"
+        )
+        vault.saveSiteGlobals(listOf(globalConfig))
+        val loadedGlobals = vault.loadSiteGlobals().first { it.scope == "*" }
+        assertEquals("満電気工事 Portal", loadedGlobals.siteBrandName)
+        assertEquals("<script>window.__G__=1;</script>", loadedGlobals.globalHeadScript)
+
+        val fakeClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val body = when {
+                    req.method == "GET" && req.url.encodedPath == "/v1/admin/pages" -> """
+                        {
+                          "ok": true,
+                          "hosts": ["gc2223.com", "dev.gc2223.com", "lp.gc2223.com"],
+                          "pages": [
+                            {
+                              "host": "lp.gc2223.com",
+                              "path": "/campaign/2026/winter",
+                              "directory": "/campaign/2026",
+                              "slug": "winter",
+                              "title": "冬季蓄電池キャンペーン (AI改善済み)",
+                              "theme": "dark-tech",
+                              "published": true,
+                              "editorMode": "text",
+                              "rawSource": "<h1>冬の特別プラン</h1>",
+                              "headScript": "<script>console.log('h');</script>",
+                              "embedHtml": "<div>widget</div>",
+                              "updatedBy": "agent-mcp",
+                              "blocks": []
+                            }
+                          ],
+                          "globalsList": [
+                            {
+                              "scope": "*",
+                              "siteBrandName": "満電気工事 Portal",
+                              "announcementBanner": "補助金受付中",
+                              "headerLinks": [{ "label": "EV", "href": "/services/ev-charger" }],
+                              "footerHtml": "<div>© gc2223.com</div>"
+                            }
+                          ]
+                        }
+                    """.trimIndent()
+                    req.method == "POST" && req.url.encodedPath == "/v1/admin/pages" -> """
+                        {
+                          "ok": true,
+                          "page": {
+                            "host": "lp.gc2223.com",
+                            "path": "/campaign/2026/winter",
+                            "directory": "/campaign/2026",
+                            "slug": "winter",
+                            "title": "冬季蓄電池キャンペーン",
+                            "theme": "dark-tech",
+                            "published": true,
+                            "editorMode": "text",
+                            "rawSource": "<h1>冬のキャンペーン</h1>",
+                            "headScript": "<meta name=\"campaign\" content=\"winter\" />",
+                            "embedHtml": "<div id=\"widget\">相談ボタン</div>",
+                            "updatedBy": "admin-apk",
+                            "blocks": []
+                          },
+                          "pages": []
+                        }
+                    """.trimIndent()
+                    req.method == "POST" && req.url.encodedPath == "/v1/admin/site-globals" -> """
+                        {
+                          "ok": true,
+                          "globals": {
+                            "scope": "*",
+                            "siteBrandName": "満電気工事 Portal",
+                            "announcementBanner": "補助金サポート受付中",
+                            "headerLinks": [{ "label": "EV充電", "href": "/services/ev-charger" }],
+                            "footerHtml": "<footer>© 満電気工事</footer>",
+                            "globalHeadScript": "<script>window.__G__=1;</script>",
+                            "globalBodyScript": "<script>window.__B__=1;</script>",
+                            "updatedBy": "admin-apk"
+                          },
+                          "globalsList": []
+                        }
+                    """.trimIndent()
+                    req.method == "DELETE" && req.url.encodedPath == "/v1/admin/pages" -> """
+                        { "ok": true, "deletedHost": "lp.gc2223.com", "deletedPath": "/campaign/2026/winter", "pages": [] }
+                    """.trimIndent()
+                    else -> """{"ok": false}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val client = AdminNetworkClient(fakeClient)
+        val syncRes = client.fetchSiteTree("https://dev.gc2223.com", "adm-key").getOrThrow()
+        assertTrue(syncRes.hosts.contains("lp.gc2223.com"))
+        assertEquals("/campaign/2026", syncRes.folders.first().directory)
+        assertEquals("agent-mcp", syncRes.pages.first().updatedBy)
+        assertEquals("満電気工事 Portal", syncRes.globalsList.first().siteBrandName)
+
+        val (saved, _) = client.upsertSitePage("https://dev.gc2223.com", "adm-key", customPage).getOrThrow()
+        assertEquals("lp.gc2223.com", saved.host)
+        assertEquals(com.example.admin.model.SiteEditorMode.TEXT, saved.editorMode)
+
+        val (savedGlobals, _) = client.upsertSiteGlobals("https://dev.gc2223.com", "adm-key", globalConfig).getOrThrow()
+        assertEquals("*", savedGlobals.scope)
+        assertEquals("満電気工事 Portal", savedGlobals.siteBrandName)
+
+        val remaining = client.deleteSitePage("https://dev.gc2223.com", "adm-key", "/campaign/2026/winter", "lp.gc2223.com").getOrThrow()
+        assertTrue(remaining.isEmpty())
+    }
 }
+

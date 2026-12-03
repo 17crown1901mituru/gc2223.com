@@ -33,10 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,12 +97,12 @@ fun TerminalScreen(
     val context = LocalContext.current
     var commandInput by rememberSaveable { mutableStateOf("") }
     var useWebTerminalMode by rememberSaveable { mutableStateOf(false) }
+    var showAllQuickCommands by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
-        // Foreground WebSocket service connects cleanly regardless of notification permission
         onConnectTermuxWs()
     }
 
@@ -123,16 +122,18 @@ fun TerminalScreen(
         }
     }
 
-    val quickCommands = listOf(
-        "help",
-        "ag status",
-        "ag audit",
-        "ag ws connect",
-        "ag ws status",
-        "ag llm",
-        "ag mcp",
-        "ls -la",
-        "uname -a"
+    val basicQuickCommands = listOf(
+        "状態確認" to "ag status",
+        "接続確認" to "ag ws status",
+        "ファイル一覧" to "ls -la",
+        "ヘルプ" to "help"
+    )
+    val extraQuickCommands = listOf(
+        "監査" to "ag audit",
+        "WS接続" to "ag ws connect",
+        "AI確認" to "ag llm",
+        "MCP一覧" to "ag mcp",
+        "環境情報" to "uname -a"
     )
 
     val hasQuota429Error = lines.takeLast(8).any {
@@ -160,10 +161,11 @@ fun TerminalScreen(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Compact Remote Bar
         Surface(
             color = Color(0xFF0A1220),
             border = BorderStroke(1.dp, Color(0xFF1E293B)),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -171,19 +173,20 @@ fun TerminalScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (useWebTerminalMode) Icons.Rounded.Language else Icons.Rounded.Terminal,
-                        contentDescription = null,
-                        tint = Color(0xFF22D3EE),
-                        modifier = Modifier.size(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(wsColor)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (useWebTerminalMode) "WebTerminal (dev.gc2223.com)" else environmentMode.label,
-                            style = MaterialTheme.typography.labelLarge.copy(
+                            text = if (useWebTerminalMode) "Webモニター (dev.gc2223.com)" else environmentMode.label,
+                            style = MaterialTheme.typography.titleSmall.copy(
                                 color = Color(0xFFE2E8F0),
                                 fontWeight = FontWeight.Bold
                             ),
@@ -191,76 +194,22 @@ fun TerminalScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (useWebTerminalMode) {
-                                "Termux WS Bridge: ${termuxWsStatus.connectionState.label}"
-                            } else {
-                                "cwd: $promptPath"
+                            text = buildString {
+                                append(if (isWsActive) "Termux 接続: ${termuxWsStatus.connectionState.label}" else "オフライン（ローカル表示）")
+                                termuxWsStatus.lastLatencyMs?.let { append(" • ${it}ms") }
                             },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = Color(0xFF94A3B8),
-                                fontFamily = FontFamily.Monospace
-                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF94A3B8)),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+
                     if (isBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                             color = Color(0xFF22D3EE)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    if (!useWebTerminalMode) {
-                        IconButton(
-                            onClick = onClearOutput,
-                            modifier = Modifier.testTag("terminal_clear_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteSweep,
-                                contentDescription = "クリア",
-                                tint = Color(0xFF94A3B8)
-                            )
-                        }
-                    }
-                }
-
-                // Termux WebSocket real-time service control bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        color = Color(0xFF050A14),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, wsColor.copy(alpha = 0.55f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(wsColor)
-                            )
-                            Text(
-                                text = buildString {
-                                    append("Termux WS: ${termuxWsStatus.connectionState.label}")
-                                    termuxWsStatus.lastLatencyMs?.let { append(" (${it}ms)") }
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = Color(0xFFE2E8F0),
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            )
-                        }
                     }
 
                     if (!isWsActive) {
@@ -272,13 +221,9 @@ fun TerminalScreen(
                             ),
                             modifier = Modifier.testTag("terminal_ws_connect_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("WS接続")
+                            Text("接続")
                         }
                     } else {
                         OutlinedButton(
@@ -287,31 +232,47 @@ fun TerminalScreen(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDA4AF)),
                             modifier = Modifier.testTag("terminal_ws_disconnect_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LinkOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("切断")
                         }
                     }
 
-                    if (termuxWsStatus.connectionState == TermuxWsConnectionState.CONNECTED) {
-                        OutlinedButton(
-                            onClick = onInterruptTermuxWs,
-                            border = BorderStroke(1.dp, Color(0xFFF59E0B)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFCD34D)),
-                            modifier = Modifier.testTag("terminal_ws_interrupt_button")
+                    if (!useWebTerminalMode) {
+                        IconButton(
+                            onClick = onClearOutput,
+                            modifier = Modifier.testTag("terminal_clear_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Ctrl+C",
-                                modifier = Modifier.size(16.dp)
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = "ログを消去",
+                                tint = Color(0xFF94A3B8)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Ctrl+C")
                         }
+                    }
+                }
+
+                // Clean Switch Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (androidTermuxWsBridge != null) {
+                        FilterChip(
+                            selected = !useWebTerminalMode,
+                            onClick = { useWebTerminalMode = false },
+                            label = { Text("アプリ内") },
+                            modifier = Modifier.testTag("terminal_mode_native")
+                        )
+                        FilterChip(
+                            selected = useWebTerminalMode,
+                            onClick = { useWebTerminalMode = true },
+                            label = { Text("Web画面") },
+                            modifier = Modifier.testTag("terminal_mode_web")
+                        )
                     }
 
                     if (!useWebTerminalMode) {
@@ -324,24 +285,22 @@ fun TerminalScreen(
                                 }
                                 onToggleStreamToTermuxWs(next)
                             },
-                            label = { Text("Termux直結") },
+                            label = { Text("Termux へ直接送信") },
                             modifier = Modifier.testTag("terminal_ws_stream_toggle")
                         )
                     }
 
-                    if (androidTermuxWsBridge != null) {
-                        FilterChip(
-                            selected = !useWebTerminalMode,
-                            onClick = { useWebTerminalMode = false },
-                            label = { Text("内蔵シェル") },
-                            modifier = Modifier.testTag("terminal_mode_native")
-                        )
-                        FilterChip(
-                            selected = useWebTerminalMode,
-                            onClick = { useWebTerminalMode = true },
-                            label = { Text("WebTerminal") },
-                            modifier = Modifier.testTag("terminal_mode_web")
-                        )
+                    if (termuxWsStatus.connectionState == TermuxWsConnectionState.CONNECTED) {
+                        OutlinedButton(
+                            onClick = onInterruptTermuxWs,
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFCD34D)),
+                            modifier = Modifier.testTag("terminal_ws_interrupt_button")
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "中断", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("中断 (Ctrl+C)")
+                        }
                     }
                 }
             }
@@ -362,7 +321,7 @@ fun TerminalScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "API クォータ上限 (429 RESOURCE_EXHAUSTED) 検知 — LocalLLM / WebLLM へ切替可能",
+                        text = "API 上限検知 — ローカルAIへ切り替えできます",
                         color = Color(0xFFFDE68A),
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.weight(1f)
@@ -397,27 +356,39 @@ fun TerminalScreen(
                 )
             }
         } else {
+            // Simple Quick Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                quickCommands.forEach { cmd ->
+                basicQuickCommands.forEach { (label, cmd) ->
                     AssistChip(
                         onClick = { onRunCommand(cmd) },
-                        label = {
-                            Text(
-                                text = cmd,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp
-                            )
-                        },
+                        label = { Text(label) },
                         modifier = Modifier.testTag("quick_cmd_${cmd.replace(" ", "_")}")
                     )
                 }
+                if (showAllQuickCommands) {
+                    extraQuickCommands.forEach { (label, cmd) ->
+                        AssistChip(
+                            onClick = { onRunCommand(cmd) },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("quick_cmd_${cmd.replace(" ", "_")}")
+                        )
+                    }
+                }
+                FilterChip(
+                    selected = showAllQuickCommands,
+                    onClick = { showAllQuickCommands = !showAllQuickCommands },
+                    leadingIcon = { Icon(Icons.Rounded.MoreHoriz, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(if (showAllQuickCommands) "閉じる" else "その他") }
+                )
             }
 
+            // Main TV Viewport
             Surface(
                 color = Color(0xFF050A14),
                 border = BorderStroke(1.dp, Color(0xFF1E293B)),
@@ -453,6 +424,7 @@ fun TerminalScreen(
                 }
             }
 
+            // Clean Command Input
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -462,9 +434,9 @@ fun TerminalScreen(
                     value = commandInput,
                     onValueChange = { commandInput = it },
                     placeholder = {
-                        val prefix = if (streamToTermuxWs) "termux-ws" else promptPath
+                        val prefix = if (streamToTermuxWs) "termux" else promptPath
                         Text(
-                            text = "$prefix \$ コマンドを入力 (例: ag ws status, ls -la)",
+                            text = "$prefix \$ コマンドを入力...",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp
                         )
@@ -515,7 +487,5 @@ fun TerminalScreen(
                 }
             }
         }
-        Box(modifier = Modifier.height(2.dp))
     }
 }
-

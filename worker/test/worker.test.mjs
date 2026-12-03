@@ -1561,85 +1561,317 @@ test("CLI/SDK-first orchestration exposes gh/wrangler presets, cli_sdk_dispatch 
   assert.equal(termHtml.includes("ag gh <owner/repo> <workflow.yml> [tok]"), false);
 });
 
-test("CLI/SDK-first orchestration exposes gh/wrangler presets, cli_sdk_dispatch MCP tool, and keyless WebTerminal commands", async () => {
+test("Directory-structured Web Page Builder syncs between Admin APK API, live edge routes, and Agent MCP", async () => {
   const env = {
-    ADMIN_API_KEY: "admin-key-cli",
-    GITHUB_DEFAULT_ORG: "gc2223-com",
-    GITHUB_DEFAULT_REPO: "gc2223-com/gc2223_workspace",
+    ADMIN_API_KEY: "admin-key-site-builder",
   };
-  const headers = {
+  const authHeaders = {
     "Content-Type": "application/json",
-    Authorization: "Bearer admin-key-cli",
-    "X-Virtual-Alias": "u-c11122334455@gc2223.com",
+    Authorization: "Bearer admin-key-site-builder",
+    "X-Virtual-Alias": "u-aabbccddeeff@gc2223.com",
   };
 
-  // 1. Policy includes gh, wrangler, and gcloud CLI presets
-  const polRes = await handleRequest(new Request("https://gc2223.com/v1/policy", { headers }), env);
-  assert.equal(polRes.status, 200);
-  const polJson = await polRes.json();
-  assert.ok(polJson.policy.allowedTermuxPresets.includes("gh_auth_status"));
-  assert.ok(polJson.policy.allowedTermuxPresets.includes("gh_workflow_run"));
-  assert.ok(polJson.policy.allowedTermuxPresets.includes("wrangler_whoami"));
-  assert.ok(polJson.policy.allowedTermuxPresets.includes("gcloud_auth_list"));
+  // 1. Admin endpoint fails closed without auth
+  const unauthRes = await handleRequest(new Request("https://dev.gc2223.com/v1/admin/pages"), env);
+  assert.equal(unauthRes.status, 401);
 
-  // 2. MCP cli_sdk_dispatch plans & queues gh workflow run and Cloudflare SDK without PAT/API key
-  const ghMcpRes = await handleRequest(
+  // 2. GET /v1/admin/pages returns default directory tree (/services, /about, /contact)
+  const listRes = await handleRequest(new Request("https://dev.gc2223.com/v1/admin/pages", { headers: authHeaders }), env);
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.ok, true);
+  assert.ok(listJson.folders.some((f) => f.directory === "/services"));
+  assert.ok(listJson.pages.some((p) => p.path === "/services/ev-charger" && p.published === true));
+
+  // 3. Reserved system routes cannot be overwritten
+  const reservedRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/pages", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ path: "/admin/hack", title: "Bad Route", blocks: [] }),
+    }),
+    env
+  );
+  assert.equal(reservedRes.status, 400);
+
+  // 4. Admin GUI creates a draft page under /services/solar and previews via /site/services/solar?preview=1
+  const createRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/pages", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        path: "/services/solar",
+        title: "太陽光・蓄電池工事",
+        theme: "dark-tech",
+        published: false,
+        blocks: [
+          {
+            id: "hero-solar",
+            type: "HERO",
+            heading: "自家消費型太陽光・蓄電池システム",
+            body: "電気代削減と停電対策を同時に実現します。",
+            primaryLabel: "相談する",
+            primaryHref: "/contact/quote",
+          },
+        ],
+      }),
+    }),
+    env
+  );
+  assert.equal(createRes.status, 200);
+  const createdJson = await createRes.json();
+  assert.equal(createdJson.page.directory, "/services");
+  assert.equal(createdJson.page.updatedBy, "admin-apk");
+
+  // Draft should NOT be served on live public URL yet, but ?preview=1 works
+  const draftPublic = await handleRequest(new Request("https://gc2223.com/services/solar"), env);
+  assert.notEqual(draftPublic.status, 200);
+
+  const draftPreview = await handleRequest(new Request("https://gc2223.com/site/services/solar?preview=1"), env);
+  assert.equal(draftPreview.status, 200);
+  const draftHtml = await draftPreview.text();
+  assert.ok(draftHtml.includes("自家消費型太陽光・蓄電池システム"));
+
+  // 5. AI Agent reads directory tree & updates the page to published via MCP tools
+  const treeResRes = await handleRequest(
     new Request("https://gc2223.com/mcp", {
       method: "POST",
-      headers,
+      headers: authHeaders,
       body: JSON.stringify({
         jsonrpc: "2.0",
-        id: "cli-gh-1",
+        id: "site-res-1",
+        method: "resources/read",
+        params: { uri: "mcp://gc2223.com/site/tree" },
+      }),
+    }),
+    env
+  );
+  assert.equal(treeResRes.status, 200);
+  const treeResJson = await treeResRes.json();
+  assert.ok(treeResJson.result.contents[0].text.includes("/services/solar"));
+
+  const mcpUpsertRes = await handleRequest(
+    new Request("https://gc2223.com/mcp", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "site-upsert-1",
         method: "tools/call",
         params: {
-          name: "cli_sdk_dispatch",
-          arguments: { tool: "gh", action: "run", workflow: "antigravity-orchestrator.yml", queueTermux: true },
+          name: "mcp_site_upsert_page",
+          arguments: {
+            path: "/services/solar",
+            title: "太陽光・蓄電池工事 (AI最適化)",
+            theme: "dark-tech",
+            published: true,
+            blocks: [
+              {
+                id: "hero-solar",
+                type: "HERO",
+                heading: "AI設計で最適な蓄電池プランをご提案",
+                body: "施工実績豊富な有資格者が現地調査から補助申請まで対応。",
+                primaryLabel: "無料見積り",
+                primaryHref: "javascript:alert(1)",
+              },
+            ],
+          },
         },
       }),
     }),
     env
   );
-  assert.equal(ghMcpRes.status, 200);
-  const ghMcpJson = await ghMcpRes.json();
-  const ghOut = JSON.parse(ghMcpJson.result.content[0].text);
-  assert.equal(ghOut.keyless, true);
-  assert.ok(ghOut.recommendedCommand.includes("gh workflow run antigravity-orchestrator.yml"));
-  assert.equal(ghOut.queuedTask.preset, "gh_workflow_run");
+  assert.equal(mcpUpsertRes.status, 200);
+  const mcpUpsertJson = await mcpUpsertRes.json();
+  const parsedUpsert = JSON.parse(mcpUpsertJson.result.content[0].text);
+  assert.equal(parsedUpsert.page.updatedBy, "agent-mcp");
+  assert.equal(parsedUpsert.page.published, true);
 
-  const cfMcpRes = await handleRequest(
-    new Request("https://gc2223.com/mcp", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: "cli-cf-1",
-        method: "tools/call",
-        params: {
-          name: "cli_sdk_dispatch",
-          arguments: { tool: "cloudflare-sdk", action: "sdk", queueTermux: false },
-        },
-      }),
+  // Live public URL now serves sanitized HTML with updated Agent content
+  const liveRes = await handleRequest(new Request("https://gc2223.com/services/solar"), env);
+  assert.equal(liveRes.status, 200);
+  const liveHtml = await liveRes.text();
+  assert.ok(liveHtml.includes("AI設計で最適な蓄電池プランをご提案"));
+  assert.equal(liveHtml.includes("javascript:alert"), false);
+
+  // Admin APK sees the agent update via GET /v1/admin/pages
+  const afterRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/pages?directory=/services", { headers: authHeaders }),
+    env
+  );
+  assert.equal(afterRes.status, 200);
+  const afterJson = await afterRes.json();
+  const updatedSolar = afterJson.pages.find((p) => p.path === "/services/solar");
+  assert.equal(updatedSolar.updatedBy, "agent-mcp");
+  assert.equal(updatedSolar.title, "太陽光・蓄電池工事 (AI最適化)");
+
+  // Delete via Admin DELETE /v1/admin/pages
+  const delRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/pages?path=%2Fservices%2Fsolar", {
+      method: "DELETE",
+      headers: authHeaders,
     }),
     env
   );
-  assert.equal(cfMcpRes.status, 200);
-  const cfMcpJson = await cfMcpRes.json();
-  const cfOut = JSON.parse(cfMcpJson.result.content[0].text);
-  assert.equal(cfOut.keyless, true);
-  assert.ok(cfOut.recommendedCommand.includes("cloudflare"));
-
-  // 3. Capability selector recommends official-cli-sdk-runtime and cli_sdk_dispatch
-  const caps = selectRecommendedCapabilities("use gh CLI and cloudflare wrangler SDK", "");
-  assert.ok(caps.skills.includes("official-cli-sdk-runtime"));
-  assert.ok(caps.mcpTools.includes("cli_sdk_dispatch"));
-
-  // 4. WebTerminal documents ag gh / ag cf without [tok] token argument
-  const termHtml = await (await handleRequest(new Request("https://dev.gc2223.com/terminal"))).text();
-  assert.ok(termHtml.includes("ag cf [whoami|deploy|sdk]"));
-  assert.equal(termHtml.includes("ag gh <owner/repo> <workflow.yml> [tok]"), false);
+  assert.equal(delRes.status, 200);
+  const delJson = await delRes.json();
+  assert.equal(delJson.ok, true);
+  assert.equal(delJson.deletedPath, "/services/solar");
 });
 
 
+test("Multi-subdomain nested paths, text/script embeds, and site-wide global elements sync between Admin API, MCP, and live routes", async () => {
+  const env = {
+    ADMIN_API_KEY: "admin-key-site-globals",
+  };
+  const authHeaders = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer admin-key-site-globals",
+    "X-Virtual-Alias": "u-112233445566@gc2223.com",
+  };
 
+  // 1. Configure site-wide shared elements across all domains via Admin API
+  const globalsPostRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/site-globals", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        scope: "*",
+        siteBrandName: "満電気工事 Portal",
+        announcementBanner: "2026年 補助金相談キャンペーン実施中",
+        headerLinks: [
+          { label: "EV充電", href: "/services/ev-charger" },
+          { label: "冬キャンペーン", href: "/campaign/2026/winter" },
+        ],
+        headerHtml: "<div class=\"shared-top-cta\">お電話窓口: 0120-000-2223</div>",
+        footerHtml: "<div>全ページ共通フッター © 満電気工事</div>",
+        globalHeadScript: "<script>window.__GLOBAL_ANALYTICS__=true;</script>",
+        globalBodyScript: "<script>window.__GLOBAL_CHAT_WIDGET__=true;</script>",
+      }),
+    }),
+    env
+  );
+  assert.equal(globalsPostRes.status, 200);
+  const globalsPostJson = await globalsPostRes.json();
+  assert.equal(globalsPostJson.ok, true);
+  assert.equal(globalsPostJson.globals.scope, "*");
+  assert.equal(globalsPostJson.globals.siteBrandName, "満電気工事 Portal");
 
+  // 2. Create a nested path text/HTML page on subdomain lp.gc2223.com via Admin API
+  const pageCreateRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/pages", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        host: "lp.gc2223.com",
+        path: "/campaign/2026/winter",
+        title: "冬季特別キャンペーン",
+        theme: "dark-tech",
+        published: true,
+        editorMode: "text",
+        rawSource: "<h1>冬の蓄電池セール</h1>\n<p>今だけの特別価格をご案内します。</p>",
+        headScript: "<meta name=\"custom-lp\" content=\"winter-2026\" />",
+        embedHtml: "<div id=\"lp-widget\">埋込予約フォーム</div>",
+        blocks: [],
+      }),
+    }),
+    env
+  );
+  assert.equal(pageCreateRes.status, 200);
+  const pageCreateJson = await pageCreateRes.json();
+  assert.equal(pageCreateJson.page.host, "lp.gc2223.com");
+  assert.equal(pageCreateJson.page.directory, "/campaign/2026");
+  assert.equal(pageCreateJson.page.editorMode, "text");
+  assert.ok(pageCreateJson.hosts.includes("lp.gc2223.com"));
 
+  // 3. Preview via /site/campaign/2026/winter?host=lp.gc2223.com&preview=1 includes page text + scripts + global shared elements
+  const previewRes = await handleRequest(
+    new Request("https://dev.gc2223.com/site/campaign/2026/winter?host=lp.gc2223.com&preview=1"),
+    env
+  );
+  assert.equal(previewRes.status, 200);
+  const previewHtml = await previewRes.text();
+  assert.ok(previewHtml.includes("<h1>冬の蓄電池セール</h1>"));
+  assert.ok(previewHtml.includes("custom-lp"));
+  assert.ok(previewHtml.includes("埋込予約フォーム"));
+  assert.ok(previewHtml.includes("2026年 補助金相談キャンペーン実施中"));
+  assert.ok(previewHtml.includes("お電話窓口: 0120-000-2223"));
+  assert.ok(previewHtml.includes("全ページ共通フッター © 満電気工事"));
+  assert.ok(previewHtml.includes("window.__GLOBAL_ANALYTICS__=true;"));
+  assert.ok(previewHtml.includes("window.__GLOBAL_CHAT_WIDGET__=true;"));
+
+  // 4. Live subdomain request https://lp.gc2223.com/campaign/2026/winter also serves it with globals
+  const liveSubRes = await handleRequest(
+    new Request("https://lp.gc2223.com/campaign/2026/winter"),
+    env
+  );
+  assert.equal(liveSubRes.status, 200);
+  const liveSubHtml = await liveSubRes.text();
+  assert.ok(liveSubHtml.includes("冬の蓄電池セール"));
+  assert.ok(liveSubHtml.includes("満電気工事 Portal"));
+
+  // 5. AI Agent reads globals resource & updates host-specific globals via mcp_site_upsert_globals
+  const mcpGlobalsResRes = await handleRequest(
+    new Request("https://gc2223.com/mcp", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "globals-res-1",
+        method: "resources/read",
+        params: { uri: "mcp://gc2223.com/site/globals" },
+      }),
+    }),
+    env
+  );
+  assert.equal(mcpGlobalsResRes.status, 200);
+  const mcpGlobalsResJson = await mcpGlobalsResRes.json();
+  assert.ok(mcpGlobalsResJson.result.contents[0].text.includes("満電気工事 Portal"));
+
+  const mcpUpsertGlobalsRes = await handleRequest(
+    new Request("https://gc2223.com/mcp", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "globals-upsert-1",
+        method: "tools/call",
+        params: {
+          name: "mcp_site_upsert_globals",
+          arguments: {
+            scope: "lp.gc2223.com",
+            siteBrandName: "満電気工事 LP専門",
+            footerHtml: "<div>LP専用共通フッター (Agent設定)</div>",
+          },
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(mcpUpsertGlobalsRes.status, 200);
+  const mcpUpsertGlobalsJson = await mcpUpsertGlobalsRes.json();
+  const parsedGlobals = JSON.parse(mcpUpsertGlobalsJson.result.content[0].text);
+  assert.equal(parsedGlobals.globals.updatedBy, "agent-mcp");
+  assert.equal(parsedGlobals.globals.scope, "lp.gc2223.com");
+
+  // Re-fetch live subdomain page: host override brand & footer appear while wildcard announcement & global scripts still apply
+  const liveAfterOverride = await handleRequest(
+    new Request("https://lp.gc2223.com/campaign/2026/winter"),
+    env
+  );
+  assert.equal(liveAfterOverride.status, 200);
+  const liveAfterHtml = await liveAfterOverride.text();
+  assert.ok(liveAfterHtml.includes("満電気工事 LP専門"));
+  assert.ok(liveAfterHtml.includes("LP専用共通フッター (Agent設定)"));
+  assert.ok(liveAfterHtml.includes("window.__GLOBAL_ANALYTICS__=true;"));
+
+  // Clean up test page
+  const delRes = await handleRequest(
+    new Request("https://dev.gc2223.com/v1/admin/pages?host=lp.gc2223.com&path=%2Fcampaign%2F2026%2Fwinter", {
+      method: "DELETE",
+      headers: authHeaders,
+    }),
+    env
+  );
+  assert.equal(delRes.status, 200);
+});
