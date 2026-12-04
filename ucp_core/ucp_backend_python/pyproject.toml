@@ -1,0 +1,19 @@
+[project]
+name = "ucp-server-python"
+version = "0.1.0"
+description = "Universal Commerce Protocol (UCP 2026-08-25) Compliant FastAPI Server with AP2 Mandates"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "ucp-sdk>=0.1.0",
+    "pydantic>=2.9.0",
+    "cryptography>=43.0.0",
+]
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+]

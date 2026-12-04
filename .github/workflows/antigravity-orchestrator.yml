@@ -162,9 +162,9 @@ jobs:
         id: tf_plan
         if: "!contains(needs.dag-init.outputs.completed_nodes, 'terraform-verify')"
         env:
-          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0439741065' }}
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID || 'fir-gemini-34ca8' }}
           TF_VAR_cloudflare_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID || '3e877e6b21aadb5d208212e13e63b7bb' }}
-          TF_VAR_billing_account_id: ${{ vars.GCP_BILLING_ACCOUNT_ID }}
+          TF_VAR_billing_account_id: ${{ vars.GCP_BILLING_ACCOUNT_ID || secrets.GCP_BILLING_ACCOUNT_ID }}
           GATEWAY_URL: ${{ vars.ANTIGRAVITY_GATEWAY_URL || 'https://gc2223.com' }}
         run: |
           terraform init -input=false

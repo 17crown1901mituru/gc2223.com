@@ -1,0 +1,16 @@
+[
+  {"name": "checkout_id", "type": "STRING", "mode": "REQUIRED", "description": "UCP Checkout Session ID"},
+  {"name": "order_id", "type": "STRING", "mode": "NULLABLE", "description": "UCP Order Confirmation ID"},
+  {"name": "ucp_version", "type": "STRING", "mode": "REQUIRED", "description": "Negotiated UCP Version (2026-08-25)"},
+  {"name": "status", "type": "STRING", "mode": "REQUIRED", "description": "Checkout status"},
+  {"name": "currency", "type": "STRING", "mode": "REQUIRED", "description": "ISO 4217 Currency Code"},
+  {"name": "subtotal_minor", "type": "INT64", "mode": "REQUIRED", "description": "Subtotal in minor units (cents)"},
+  {"name": "tax_minor", "type": "INT64", "mode": "REQUIRED", "description": "Tax in minor units (cents)"},
+  {"name": "total_minor", "type": "INT64", "mode": "REQUIRED", "description": "Grand total in minor units (cents)"},
+  {"name": "buyer_country", "type": "STRING", "mode": "NULLABLE", "description": "Buyer shipping country code"},
+  {"name": "buyer_postal_code", "type": "STRING", "mode": "NULLABLE", "description": "Buyer shipping postal code"},
+  {"name": "ap2_verified", "type": "BOOL", "mode": "REQUIRED", "description": "Whether AP2 CheckoutMandate & PaymentMandate were verified"},
+  {"name": "platform_agent_profile", "type": "STRING", "mode": "NULLABLE", "description": "UCP-Agent profile URI"},
+  {"name": "gemini_tokens_used", "type": "INT64", "mode": "NULLABLE", "description": "Gemini Enterprise token consumption"},
+  {"name": "completed_at", "type": "TIMESTAMP", "mode": "REQUIRED", "description": "Transaction timestamp (RFC 3339)"}
+]

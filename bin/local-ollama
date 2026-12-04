@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+MODEL="${OLLAMA_MODEL:-qwen2.5:7b}"
+
+case "${1:-status}" in
+  start)
+    if pgrep -x ollama >/dev/null 2>&1; then
+      echo "Ollama is already running on 127.0.0.1:11434"
+    else
+      OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve > ~/ollama.log 2>&1 &
+      sleep 2
+      echo "Started Ollama (PID: $(pgrep -x ollama))"
+    fi
+    ;;
+  stop)
+    pkill -x ollama 2>/dev/null && echo "Stopped Ollama" || echo "Ollama was not running"
+    ;;
+  status)
+    if pgrep -x ollama >/dev/null 2>&1; then
+      echo "Running (PID: $(pgrep -x ollama))"
+      ollama list
+    else
+      echo "Stopped"
+    fi
+    ;;
+  test)
+    echo "Testing local Ollama (${MODEL})..."
+    curl -sf http://127.0.0.1:11434/api/generate \
+      -H "Content-Type: application/json" \
+      -d "{\"model\":\"${MODEL}\",\"prompt\":\"AntiGravityローカルエージェント稼働確認。日本語で一言応答してください。\",\"stream\":false}" \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin).get("response","").strip())'
+    ;;
+  *)
+    echo "Usage: local-ollama {start|stop|status|test}"
+    exit 1
+    ;;
+esac

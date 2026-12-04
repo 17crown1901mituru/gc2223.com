@@ -1,0 +1,80 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "UCP 2026-08-25 Shopping & AP2 Checkout Extension for Vertex AI Agent Builder",
+    "version": "2026-08-25",
+    "description": "OpenAPI 3.0 specification exposing UCP Catalog Search, Checkout Session Creation, and AP2 Mandate Completion to Vertex AI Agent Builder."
+  },
+  "servers": [
+    {
+      "url": "https://shop.example.com"
+    }
+  ],
+  "paths": {
+    "/catalog/search": {
+      "post": {
+        "operationId": "ucp_search_catalog",
+        "summary": "Search products in the business UCP catalog (prices in minor units).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {"type": "string", "description": "Search keyword"},
+                  "limit": {"type": "integer", "default": 5}
+                },
+                "required": ["query"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Catalog search results in minor units"
+          }
+        }
+      }
+    },
+    "/checkout-sessions": {
+      "post": {
+        "operationId": "ucp_create_checkout",
+        "summary": "Create a UCP checkout session and return totals with AP2 merchant_authorization.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "line_items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "item": {
+                          "type": "object",
+                          "properties": {"id": {"type": "string"}},
+                          "required": ["id"]
+                        },
+                        "quantity": {"type": "integer", "minimum": 1}
+                      },
+                      "required": ["item", "quantity"]
+                    }
+                  }
+                },
+                "required": ["line_items"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created UCP checkout session with AP2 detached JWS"
+          }
+        }
+      }
+    }
+  }
+}

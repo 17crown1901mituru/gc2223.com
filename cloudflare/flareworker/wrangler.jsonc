@@ -1,0 +1,69 @@
+{
+  "name": "flareworker",
+  "account_id": "3e877e6b21aadb5d208212e13e63b7bb",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-31",
+  "compatibility_flags": [
+    "global_fetch_strictly_public"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "gc2223.com",
+      "zone_name": "gc2223.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.gc2223.com",
+      "zone_name": "gc2223.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "shop.gc2223.com",
+      "zone_name": "gc2223.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "go.gc2223.com",
+      "zone_name": "gc2223.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "mcp.gc2223.com/*",
+      "zone_name": "gc2223.com"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ucp-mailbox",
+      "database_id": "614da7e5-6df6-434f-9a2c-c95a0085eb9b"
+    }
+  ],
+  "placement": {
+    "mode": "smart"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MAIL_HUB",
+        "class_name": "MailNotifier"
+      }
+    ]
+  },
+  "services": [
+    {
+      "binding": "ANTIGRAVITY_MCP",
+      "service": "antigravity-stateless-mcp"
+    }
+  ],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MailNotifier"
+      ]
+    }
+  ]
+}

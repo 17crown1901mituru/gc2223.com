@@ -1,0 +1,77 @@
+diff -ruN a/src/index.ts b/src/index.ts
+--- a/src/index.ts	2026-12-01 01:04:50.205562306 +0000
++++ b/src/index.ts	2026-12-01 01:04:50.207767030 +0000
+@@ -7,6 +7,7 @@
+ import { Bindings, setHubSessionCookie } from './core/context'
+ import { authRoutes } from './routes/auth/index'
+ import { portalRoutes } from './routes/portal/index'
++import { siteRoutes } from './routes/site/index'
+ import { usRoutes } from './routes/us/index'
+ import { inboxRoutes } from './routes/inbox/index'
+ import { repoRoutes } from './routes/repo/index'
+@@ -134,6 +135,7 @@
+ 
+ // 階層分割された各モジュールをマウント
+ app.route('/', authRoutes)
++app.route('/', siteRoutes) // 新サイト。旧 portal の '/' と未確認メール登録APIより先に評価させる
+ app.route('/', portalRoutes)
+ app.route('/', usRoutes)
+ app.route('/', inboxRoutes)
+diff -ruN a/src/onboardingGateway.js b/src/onboardingGateway.js
+--- a/src/onboardingGateway.js	2026-12-01 01:04:50.205599403 +0000
++++ b/src/onboardingGateway.js	2026-12-01 01:04:50.207795207 +0000
+@@ -352,7 +352,7 @@
+     const cleanId = sanitizeIdentifier(email);
+     const gcAliasEmail = `${cleanId}@gc2223.com`;
+     const saAccountId = `runner-${cleanId}`;
+-    const otp = String(Math.floor(100000 + Math.random() * 900000));
++    const otp = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+     const otpHash = await sha256Hex(otp);
+     const requestId = crypto.randomUUID();
+     const now = new Date();
+@@ -361,6 +361,13 @@
+     const db = getDb(env);
+     if (db) {
+       await ensureOnboardingTable(db);
++      const since = new Date(now.getTime() - 10 * 60 * 1000).toISOString();
++      const recent = await db.prepare(
++        "SELECT COUNT(*) AS n FROM onboarding_requests WHERE external_email = ? AND created_at > ?"
++      ).bind(email, since).first();
++      if ((recent?.n ?? 0) >= 3) {
++        return Response.json({ ok: false, error: "短時間に何度も要求されました。しばらくしてからお試しください。" }, { status: 429 });
++      }
+       await db.prepare(
+         `INSERT INTO onboarding_requests
+          (request_id, provider, external_email, gc_alias_email, sa_account_id, otp_hash, status, expires_at, created_at)
+@@ -406,8 +413,19 @@
+       return Response.json({ ok: false, error: "OTP has expired." }, { status: 410 });
+     }
+ 
++    await db.prepare(
++      "CREATE TABLE IF NOT EXISTS onboarding_attempts (request_id TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)"
++    ).run();
++    const att = await db.prepare("SELECT n FROM onboarding_attempts WHERE request_id = ?").bind(requestId).first();
++    if ((att?.n ?? 0) >= 5) {
++      return Response.json({ ok: false, error: "試行回数の上限に達しました。最初からやり直してください。" }, { status: 429 });
++    }
++
+     const inputHash = await sha256Hex(otp);
+     if (inputHash !== row.otp_hash) {
++      await db.prepare(
++        "INSERT INTO onboarding_attempts (request_id, n) VALUES (?, 1) ON CONFLICT(request_id) DO UPDATE SET n = n + 1"
++      ).bind(requestId).run();
+       return Response.json({ ok: false, error: "OTP mismatch." }, { status: 401 });
+     }
+ 
+@@ -415,7 +433,10 @@
+       "UPDATE onboarding_requests SET status = 'verified' WHERE request_id = ?"
+     ).bind(requestId).run();
+ 
+-    const secret = env?.MCP_PROXY_TOKEN || env?.SESSION_SECRET || "gc2223_secret";
++    const secret = env?.MCP_PROXY_TOKEN || env?.SESSION_SECRET;
++    if (!secret) {
++      return Response.json({ ok: false, error: "Server secret is not configured." }, { status: 500 });
++    }
+     const mcpBridgeKey = await generateTenantBridgeKey(row.gc_alias_email, secret);
+     const tenantKey = row.gc_alias_email.split("@")[0];
+     const saEmail = `${row.sa_account_id}@ucp-jp-media-a76f.iam.gserviceaccount.com`;

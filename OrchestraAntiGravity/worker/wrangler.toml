@@ -1,0 +1,16 @@
+name = "antigravity-stateless-mcp"
+account_id = "3e877e6b21aadb5d208212e13e63b7bb"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = true
+# gc2223.com/mcp*, /v1/*, /health は flareworker (Custom Domain: gc2223.com) の Service Binding
+# (ANTIGRAVITY_MCP) 経由で委譲し、Zone Route 競合による外部 fetch HTTP 525 を回避する
+routes = []
+
+[vars]
+STATELESS_MCP_MODE = "true"
+MCP_ROUTE = "gc2223.com/*"
+MAX_REQUESTS_PER_MINUTE = "60"
+VERIFY_GOOGLE_JWKS = "false"
+DEFAULT_GITHUB_REPO = "17crown1901mituru/gc2223-workspace"

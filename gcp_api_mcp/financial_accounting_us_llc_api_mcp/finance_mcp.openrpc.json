@@ -1,0 +1,36 @@
+{
+  "openrpc": "1.3.2",
+  "info": {
+    "title": "US LLC Financial Accounting, GAAP Ledger & Tax Nexus MCP Service",
+    "version": "2026-08-25"
+  },
+  "methods": [
+    {
+      "name": "finance_generate_us_gaap_journal",
+      "summary": "Generates a balanced US GAAP double-entry journal entry (Revenue, Tax Payable, PSP Fee, Net Cash) for a UCP order.",
+      "params": [
+        {"name": "order_id", "required": true, "schema": {"type": "string"}},
+        {"name": "subtotal_minor", "required": true, "schema": {"type": "integer"}},
+        {"name": "tax_minor", "required": true, "schema": {"type": "integer"}},
+        {"name": "discount_minor", "required": false, "schema": {"type": "integer"}}
+      ],
+      "result": {"name": "journal_entry", "schema": {"type": "object"}}
+    },
+    {
+      "name": "finance_evaluate_state_nexus",
+      "summary": "Checks US state-by-state revenue and transaction counts against Economic Nexus thresholds ($100k / 200 tx).",
+      "params": [
+        {"name": "state_ledger", "required": true, "schema": {"type": "array"}}
+      ],
+      "result": {"name": "nexus_report", "schema": {"type": "object"}}
+    },
+    {
+      "name": "finance_audit_billing_segregation",
+      "summary": "Audits that antigravity-513415 (Personal Sandbox) and ucp-us-llc-a76f (US LLC) use separate GCP Billing Accounts.",
+      "params": [
+        {"name": "projects_billing_map", "required": true, "schema": {"type": "array"}}
+      ],
+      "result": {"name": "segregation_audit", "schema": {"type": "object"}}
+    }
+  ]
+}

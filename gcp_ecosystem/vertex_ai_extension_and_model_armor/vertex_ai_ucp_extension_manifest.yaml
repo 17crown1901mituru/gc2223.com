@@ -1,0 +1,13 @@
+# ==============================================================================
+# Vertex AI Agent Builder / Gemini Enterprise Extension Manifest
+# Registers the Cloud Run UCP 2026-08-25 Server as a native Vertex AI Extension
+# ==============================================================================
+name: ucp_agentic_commerce_extension
+displayName: "UCP 2026-08-25 Commerce & AP2 Checkout Extension"
+description: "Enables Gemini Enterprise agents to search product catalogs, initiate UCP checkout sessions, and finalize AP2 cryptographically signed orders."
+apiSpec:
+  openApiGcsUri: "gs://ucp-us-llc-a76f-extensions/ucp_vertex_openapi_3_0.json"
+authConfig:
+  authType: GOOGLE_SERVICE_ACCOUNT_AUTH
+  googleServiceAccountConfig:
+    serviceAccount: "ucp-server-runner-prod@ucp-us-llc-a76f.iam.gserviceaccount.com"

@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "name": "ucp-enterprise-commerce-orchestrator",
+  "description": "Gemini Enterprise 3.8 Flash Agent orchestrating UCP 2026-08-25 Shopping, AP2 Mandates, Google Maps Fulfillment, Google Ads Attribution, and US LLC Accounting.",
+  "url": "https://agent.ucp.example.com/a2a",
+  "version": "2026-08-25",
+  "capabilities": {
+    "streaming": true,
+    "pushNotifications": true,
+    "ucp_extensions": [
+      "dev.ucp.shopping.checkout",
+      "dev.ucp.shopping.catalog.search",
+      "dev.ucp.common.location.search",
+      "dev.ucp.common.payment.ap2_mandate"
+    ]
+  },
+  "authentication": {
+    "schemes": ["OAuth2", "RFC9421-HTTP-Signature"]
+  }
+}

@@ -1,0 +1,428 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# bin/agw — agw CLI <-> OrchestraAntiGravity 統合接続ブリッジ
+#
+# 接続対象 (OrchestraAntiGravity エコシステム):
+#   1. Termux Local Bridge : http://127.0.0.1:8787 (bin/antigravity serve)
+#   2. Edge Stateless MCP  : https://gc2223.com/mcp (OrchestraAntiGravity/worker)
+#   3. AntiGravity Hub Web : https://gc2223.com/hub & Android App (com.gc2223.antigravity)
+#   4. AntiGravity WebUI   : https://gc2223.com/antigravity/{localcli,mcp,agent,config,skills}
+# ==============================================================================
+set -o pipefail
+
+termux-wake-lock 2>/dev/null || true
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+  RESOLVED_SCRIPT="$(readlink -f "$SCRIPT_PATH" 2>/dev/null || echo "$SCRIPT_PATH")"
+else
+  RESOLVED_SCRIPT="$SCRIPT_PATH"
+fi
+GC2223_HOME="${GC2223_HOME:-$(cd "$(dirname "$RESOLVED_SCRIPT")/.." && pwd)}"
+ANTIGRAVITY_BIN="$GC2223_HOME/bin/antigravity"
+[ -d "$HOME/google-cloud-sdk/bin" ] && export PATH="$HOME/google-cloud-sdk/bin:$PATH"
+export PATH="$GC2223_HOME/bin:$HOME/.local/bin:$PATH"
+
+BASE_ORIGIN="${AGW_ORIGIN:-https://gc2223.com}"
+WEBUI_BASE="${BASE_ORIGIN}/antigravity"
+HUB_URL="${BASE_ORIGIN}/hub"
+CONSOLE_URL="${BASE_ORIGIN}/console"
+MCP_URL="${ANTIGRAVITY_MCP_URL:-${BASE_ORIGIN}/mcp}"
+LOCAL_BRIDGE_PORT="${PORT:-8787}"
+LOCAL_BRIDGE_URL="http://127.0.0.1:${LOCAL_BRIDGE_PORT}"
+ANDROID_PKG="com.gc2223.antigravity"
+BRIDGE_LOG="${AGW_BRIDGE_LOG:-$HOME/bridge.log}"
+
+[ -f "$HOME/.antigravity_bridge.env" ] && . "$HOME/.antigravity_bridge.env"
+
+get_auth_token() {
+  if [ -n "${AGW_TOKEN:-}" ]; then
+    printf '%s' "$AGW_TOKEN"
+    return 0
+  fi
+  if command -v gcloud >/dev/null 2>&1; then
+    gcloud auth print-identity-token 2>/dev/null || true
+  fi
+}
+
+local_bridge_is_up() {
+  local auth_args=()
+  if [ -n "${ANTIGRAVITY_LOCAL_TOKEN:-}" ]; then
+    auth_args=(-H "Authorization: Bearer ${ANTIGRAVITY_LOCAL_TOKEN}")
+  fi
+  curl -sf --max-time 2 "${auth_args[@]}" "${LOCAL_BRIDGE_URL}/status" >/dev/null 2>&1
+}
+
+ensure_local_bridge() {
+  if local_bridge_is_up; then
+    return 0
+  fi
+  echo "⚡ OrchestraAntiGravity ローカルブリッジ (${LOCAL_BRIDGE_URL}) を起動しています..."
+  if command -v sv >/dev/null 2>&1 && [ -d "${PREFIX:-/data/data/com.termux/files/usr}/var/service/agy-host-bridge" ]; then
+    sv up agy-host-bridge >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  if ! local_bridge_is_up && [ -x "$ANTIGRAVITY_BIN" ]; then
+    nohup "$ANTIGRAVITY_BIN" serve > "$HOME/antigravity-serve.log" 2>&1 &
+    sleep 1
+  fi
+  if local_bridge_is_up; then
+    echo "✅ ローカルブリッジ稼働中 (${LOCAL_BRIDGE_URL})"
+  else
+    echo "⚠️ ローカルブリッジ (${LOCAL_BRIDGE_URL}) の起動を確認できませんでした (ログ: ~/antigravity-serve.log)" >&2
+  fi
+}
+
+remote_worker_is_up() {
+  if [ -f "$HOME/.agw-worker.pid" ]; then
+    local pid
+    pid="$(cat "$HOME/.agw-worker.pid" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  pgrep -f "antigravity/(agent/poll|localcli/connect)" >/dev/null 2>&1
+}
+
+ensure_remote_worker() {
+  if remote_worker_is_up; then
+    return 0
+  fi
+  local token
+  token="$(get_auth_token)"
+  if [ -z "$token" ]; then
+    echo "⚠️ Google OIDC トークン未取得のため WebUI リモートワーカー起動をスキップしました (先に 'agw login' を実行してください)" >&2
+    return 1
+  fi
+  echo "⚡ WebUI ステートレス・ワーカー (${WEBUI_BASE}/localcli/connect) を起動しています..."
+  nohup bash -c "curl -sS -H 'Authorization: Bearer ${token}' '${WEBUI_BASE}/localcli/connect' | bash" > "$BRIDGE_LOG" 2>&1 &
+  sleep 1
+  echo "✅ バックグラウンド起動完了 (ログ: tail -f ${BRIDGE_LOG})"
+}
+
+ensure_all_connections() {
+  ensure_local_bridge
+  ensure_remote_worker || true
+}
+
+open_browser() {
+  local url="$1"
+  echo "🌐 ブラウザで開いています: $url"
+  if command -v am >/dev/null 2>&1; then
+    am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d "$url" >/dev/null 2>&1 \
+      || termux-open-url "$url" 2>/dev/null \
+      || echo "URL: $url"
+  elif command -v termux-open-url >/dev/null 2>&1; then
+    termux-open-url "$url"
+  else
+    echo "URL: $url"
+  fi
+}
+
+open_android_app() {
+  ensure_local_bridge
+  if command -v am >/dev/null 2>&1; then
+    echo "📱 AntiGravity Hub アプリ (${ANDROID_PKG}) を起動しています..."
+    if am start -n "${ANDROID_PKG}/com.example.MainActivity" >/dev/null 2>&1; then
+      return 0
+    fi
+    if command -v monkey >/dev/null 2>&1 && monkey -p "$ANDROID_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  echo "⚠️ Android アプリ (${ANDROID_PKG}) を直接起動できませんでした。Hub WebUI を開きます。"
+  open_browser "$HUB_URL"
+}
+
+show_status() {
+  echo "=== agw <-> OrchestraAntiGravity 統合接続ステータス ==="
+
+  # 1. Local Bridge (127.0.0.1:8787)
+  local local_auth=()
+  [ -n "${ANTIGRAVITY_LOCAL_TOKEN:-}" ] && local_auth=(-H "Authorization: Bearer ${ANTIGRAVITY_LOCAL_TOKEN}")
+  local local_json
+  local_json="$(curl -sf --max-time 3 "${local_auth[@]}" "${LOCAL_BRIDGE_URL}/status" 2>/dev/null || true)"
+  if [ -n "$local_json" ]; then
+    local local_ver local_pid local_presets
+    local_ver="$(printf '%s' "$local_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("version","?"))' 2>/dev/null || echo "?")"
+    local_pid="$(printf '%s' "$local_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("pid","?"))' 2>/dev/null || echo "?")"
+    local_presets="$(printf '%s' "$local_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(len(d.get("presets",[])))' 2>/dev/null || echo "?")"
+    echo "[OK]   Termux Local Bridge : ${LOCAL_BRIDGE_URL} (v${local_ver}, pid=${local_pid}, presets=${local_presets})"
+  else
+    echo "[DOWN] Termux Local Bridge : ${LOCAL_BRIDGE_URL} ('agw connect' で起動)"
+  fi
+
+  # 2. Remote Worker (localcli/connect)
+  if remote_worker_is_up; then
+    local wpids=""
+    if [ -f "$HOME/.agw-worker.pid" ]; then
+      local fpid
+      fpid="$(cat "$HOME/.agw-worker.pid" 2>/dev/null || true)"
+      [ -n "$fpid" ] && kill -0 "$fpid" 2>/dev/null && wpids="$fpid"
+    fi
+    if [ -z "$wpids" ]; then
+      wpids="$(pgrep -f "antigravity/(agent/poll|localcli/connect)" 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
+    fi
+    echo "[OK]   WebUI Remote Worker : RUNNING (pids=${wpids:-active}, log=${BRIDGE_LOG})"
+  else
+    echo "[IDLE] WebUI Remote Worker : 停止中 ('agw connect' で起動)"
+  fi
+
+  # 3. OrchestraAntiGravity Edge MCP (gc2223.com/health & /mcp)
+  local edge_json
+  edge_json="$(curl -sf --max-time 5 -A "AntiGravity-agw/3.5" "${BASE_ORIGIN}/health" 2>/dev/null || true)"
+  if [ -n "$edge_json" ]; then
+    local edge_ver edge_mode
+    edge_ver="$(printf '%s' "$edge_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("server",{}).get("version","?"))' 2>/dev/null || echo "?")"
+    edge_mode="$(printf '%s' "$edge_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("mode","?"))' 2>/dev/null || echo "?")"
+    echo "[OK]   Edge Stateless MCP  : ${MCP_URL} (v${edge_ver}, mode=${edge_mode})"
+  else
+    echo "[FAIL] Edge Stateless MCP  : ${MCP_URL} に到達できません"
+  fi
+
+  # 4. gcloud Auth
+  if command -v gcloud >/dev/null 2>&1; then
+    local acct
+    acct="$(gcloud config get-value account 2>/dev/null || true)"
+    if [ -n "$acct" ] && [ "$acct" != "(unset)" ]; then
+      echo "[OK]   Google Auth (CLI)   : ${acct}"
+    else
+      echo "[WARN] Google Auth (CLI)   : 未ログイン ('agw login' を実行)"
+    fi
+  else
+    echo "[WARN] Google Auth (CLI)   : gcloud 未導入"
+  fi
+
+  # 5. Android Hub App & WebUI Endpoints
+  echo "[INFO] Hub WebUI           : ${HUB_URL}"
+  echo "[INFO] AntiGravity WebUI   : ${WEBUI_BASE}/localcli (MCP: ${WEBUI_BASE}/mcp)"
+  echo "[INFO] Android Hub Package : ${ANDROID_PKG} ('agw app' で起動 / 'agw apk update' で更新)"
+}
+
+show_help() {
+  cat <<EOF
+agw — OrchestraAntiGravity 統合接続 CLI (Termux Bridge + Edge MCP + AntiGravity Hub/WebUI)
+
+使い方:
+  agw status | doctor                     全層接続ステータス診断 (127.0.0.1:8787 / localcli / MCP / Auth)
+  agw connect                             ローカルブリッジ & WebUI リモートワーカーの両方を接続起動
+  agw hub                                 AntiGravity Hub WebUI (${HUB_URL}) を開く
+  agw app                                 Android アプリ AntiGravity Hub (${ANDROID_PKG}) を起動
+  agw console                             管理コンソール (${CONSOLE_URL}) を開く
+  agw login [--web]                       Google OAuth & Firebase SHA 同期 (--web でブラウザログイン)
+
+  agw mcp [tools]                         Edge MCP (${MCP_URL}) のツール一覧表示 (引数なしは /antigravity/mcp を開く)
+  agw mcp <tool_name> [json_args]         Edge MCP ツール実行 (DELEGATE_TO_APK はローカル自動連鎖実行)
+  agw orch <指示またはプレイブック名>     orchestrate_operation 自律実行 (エイリアス: orchestrate, do)
+  agw preset [list | <name> [workdir]]    Termux ローカル安全プリセット実行 (127.0.0.1:${LOCAL_BRIDGE_PORT}/run)
+  agw apk [info | build | update]         AntiGravity Hub APK 情報確認 / クラウドビルド / 安全上書き更新
+
+  agw [localcli|agent|config|skills]      AntiGravity WebUI の各タブを開く
+  agw [-o|--open] [web|ai|agy|bash|gcloud|wrangler|terraform|git] <指示/コマンド>
+                                          AntiGravity WebUI (/antigravity/localcli/exec) へ送信・結果表示
+EOF
+}
+
+poll_task_result() {
+  local task_id="$1"
+  local token="$2"
+  local max_wait="${AGW_POLL_SECONDS:-45}"
+  local elapsed=0
+  echo "⏳ タスク #${task_id} の実行完了を待機中... (Ctrl+C で待機終了 / 裏で継続)"
+  while [ "$elapsed" -lt "$max_wait" ]; do
+    sleep 2
+    elapsed=$((elapsed + 2))
+    local res status output
+    res="$(curl -sf --max-time 5 -H "Authorization: Bearer ${token}" "${WEBUI_BASE}/agent/task/${task_id}" 2>/dev/null || true)"
+    if [ -z "$res" ]; then
+      if [ "$elapsed" -ge 4 ]; then
+        tail -n 15 "$BRIDGE_LOG" 2>/dev/null || true
+        return 0
+      fi
+      continue
+    fi
+    status="$(printf '%s' "$res" | python3 -c 'import sys,json; d=json.load(sys.stdin); print((d.get("task") or {}).get("status",""))' 2>/dev/null || true)"
+    if [ "$status" = "done" ] || [ "$status" = "error" ] || [ "$status" = "failed" ]; then
+      output="$(printf '%s' "$res" | python3 -c 'import sys,json; d=json.load(sys.stdin); print((d.get("task") or {}).get("output",""))' 2>/dev/null || true)"
+      echo "--- 結果 (#${task_id} / ${status}) ---"
+      printf '%s\n' "$output"
+      return 0
+    fi
+  done
+  echo "⏳ タイムアウト (${max_wait}秒)。処理は継続中です: ${WEBUI_BASE}/localcli"
+  tail -n 15 "$BRIDGE_LOG" 2>/dev/null || true
+}
+
+# ==============================================================================
+# サブコマンドディスパッチ
+# ==============================================================================
+case "${1:-}" in
+  help|-h|--help)
+    show_help
+    exit 0
+    ;;
+  status|doctor)
+    show_status
+    exit 0
+    ;;
+  connect)
+    ensure_all_connections
+    show_status
+    exit 0
+    ;;
+  hub)
+    ensure_local_bridge
+    open_browser "$HUB_URL"
+    exit 0
+    ;;
+  app)
+    open_android_app
+    exit 0
+    ;;
+  console)
+    open_browser "$CONSOLE_URL"
+    exit 0
+    ;;
+  login)
+    if [ "${2:-}" = "--web" ]; then
+      open_browser "${WEBUI_BASE}?login"
+    else
+      exec "$ANTIGRAVITY_BIN" login
+    fi
+    exit 0
+    ;;
+  mcp)
+    shift
+    if [ $# -eq 0 ]; then
+      ensure_local_bridge
+      open_browser "${WEBUI_BASE}/mcp"
+      exit 0
+    fi
+    if [ "$1" = "tools" ] || [ "$1" = "list" ]; then
+      exec "$ANTIGRAVITY_BIN" tools
+    fi
+    ensure_local_bridge
+    exec "$ANTIGRAVITY_BIN" mcp "$@"
+    ;;
+  orch|orchestrate|do)
+    shift
+    if [ $# -eq 0 ]; then
+      echo "使い方: agw orch <自然言語指示 または プレイブック名>"
+      echo "例: agw orch 全層ヘルスチェック / agw orch sync_and_deploy_mcp / agw orch build_antigravity_hub"
+      exit 1
+    fi
+    ensure_local_bridge
+    exec "$ANTIGRAVITY_BIN" orchestrate "$@"
+    ;;
+  preset|presets)
+    shift
+    if [ $# -eq 0 ] || [ "$1" = "list" ]; then
+      exec "$ANTIGRAVITY_BIN" presets
+    fi
+    ensure_local_bridge
+    exec "$ANTIGRAVITY_BIN" run "$@"
+    ;;
+  apk)
+    shift
+    sub="${1:-info}"
+    case "$sub" in
+      info|status)
+        exec "$ANTIGRAVITY_BIN" mcp antigravity_hub_release_info '{"includeRuns":true}'
+        ;;
+      build)
+        ensure_local_bridge
+        exec "$ANTIGRAVITY_BIN" orchestrate build_antigravity_hub
+        ;;
+      update|install)
+        ensure_local_bridge
+        exec "$ANTIGRAVITY_BIN" run apk_update
+        ;;
+      *)
+        echo "使い方: agw apk [info | build | update]" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  "")
+    ensure_all_connections
+    echo "💡 AntiGravity Hub は 'agw hub'、Android アプリ起動は 'agw app'、MCP 実行は 'agw orch <指示>' で利用できます。"
+    open_browser "${WEBUI_BASE}/localcli"
+    exit 0
+    ;;
+  localcli|agent|config|skills)
+    ensure_all_connections
+    open_browser "${WEBUI_BASE}/$1"
+    exit 0
+    ;;
+esac
+
+# ==============================================================================
+# レガシー互換 + 改良キュー送信モード (/antigravity/localcli/exec)
+# ==============================================================================
+AUTO_OPEN=0
+if [ "$1" = "-o" ] || [ "$1" = "--open" ]; then
+  AUTO_OPEN=1
+  shift
+fi
+
+MODE="bash"
+case "${1:-}" in
+  ai|agy)
+    MODE="agy"
+    shift
+    ;;
+  web|gcloud|wrangler|terraform|git|bash)
+    MODE="$1"
+    shift
+    ;;
+esac
+
+PROMPT="$*"
+if [ -z "$PROMPT" ]; then
+  echo "⚠️ 実行するコマンドまたは指示を入力してください。('agw help' で使い方表示)" >&2
+  exit 1
+fi
+
+ensure_all_connections
+
+TOKEN="$(get_auth_token)"
+if [ -z "$TOKEN" ]; then
+  echo "❌ 認証トークンを取得できませんでした。先に 'agw login' を実行してください。" >&2
+  exit 1
+fi
+
+echo "🚀 [${MODE}] OrchestraAntiGravity WebUI (${WEBUI_BASE}/localcli/exec) へ送信中: ${PROMPT}"
+PAYLOAD="$(MODE="$MODE" PROMPT="$PROMPT" python3 -c 'import os,json; print(json.dumps({"mode": os.environ["MODE"], "prompt": os.environ["PROMPT"]}, ensure_ascii=False))')"
+
+RESP="$(curl -sS -X POST "${WEBUI_BASE}/localcli/exec" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d "$PAYLOAD")"
+
+OK="$(printf '%s' "$RESP" | python3 -c 'import sys,json; d=json.load(sys.stdin); print("1" if d.get("ok") else "0")' 2>/dev/null || echo "0")"
+if [ "$OK" != "1" ]; then
+  echo "❌ 送信エラー: ${RESP}" >&2
+  exit 1
+fi
+
+TASK_ID="$(printf '%s' "$RESP" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("id",""))' 2>/dev/null || true)"
+STATUS="$(printf '%s' "$RESP" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("status",""))' 2>/dev/null || true)"
+OUTPUT="$(printf '%s' "$RESP" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("output",""))' 2>/dev/null || true)"
+
+if [ "$STATUS" = "done" ]; then
+  echo "✅ クラウド即時実行完了 (#${TASK_ID})"
+  printf '%s\n' "$OUTPUT"
+  [ "$AUTO_OPEN" = "1" ] && open_browser "${WEBUI_BASE}/localcli"
+  exit 0
+fi
+
+echo "✅ キュー登録完了 (#${TASK_ID})！裏のブリッジが自動実行します。"
+if [ "$AUTO_OPEN" = "1" ]; then
+  open_browser "${WEBUI_BASE}/localcli"
+elif [ -n "$TASK_ID" ]; then
+  poll_task_result "$TASK_ID" "$TOKEN"
+else
+  sleep 3
+  tail -n 15 "$BRIDGE_LOG" 2>/dev/null || true
+fi

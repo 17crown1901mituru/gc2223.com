@@ -1,0 +1,806 @@
+#!/usr/bin/env python3
+"""AntiGravity Local Bridge, MCP Delegation Runner & Chained Google Login CLI (bin/antigravity).
+
+Subcommands:
+  antigravity serve                        # Run local bridge on 127.0.0.1:8787 (/status, /run, /solution, /auth/session)
+  antigravity status                       # Inspect local bridge health (+ agw bridge status)
+  antigravity login                        # Chained Google OAuth (gcloud + ADC), Firebase SHA sync, & provider checks
+  antigravity presets                      # List allowed safe presets
+  antigravity run <preset> [workdir]       # Execute a safe preset via local bridge (or directly if stopped)
+  antigravity tools                        # List tools from OrchestraAntiGravity MCP (https://gc2223.com/mcp)
+  antigravity mcp <tool> [json]            # Call MCP tool and auto-execute DELEGATE_TO_APK / PIPELINE steps locally
+  antigravity orchestrate <prompt|playbook># Run orchestrate_operation via MCP with automatic local step execution
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+WORKSPACE = Path(os.environ.get("GC2223_HOME", Path(__file__).resolve().parent.parent)).resolve()
+START_TIME = time.time()
+STATE = {"lastCommand": "", "lastExitCode": 0, "lastRunAt": "", "requestsToday": 0}
+
+_GCLOUD_SDK_BIN = str(Path.home() / "google-cloud-sdk" / "bin")
+if os.path.isdir(_GCLOUD_SDK_BIN) and _GCLOUD_SDK_BIN not in os.environ.get("PATH", ""):
+    os.environ["PATH"] = f"{_GCLOUD_SDK_BIN}:{os.environ.get('PATH', '')}"
+os.environ.setdefault("CLOUDSDK_CORE_DISABLE_PROMPTS", "1")
+
+ANDROID_PACKAGE_NAME = "com.gc2223.antigravity"
+FIXED_APK_SHA1 = "AB:5D:5A:A6:6B:D2:F0:73:9E:C2:B3:61:3B:15:87:31:82:5C:C0:93"
+FIXED_APK_SHA256 = "AF:F8:FE:38:F3:F9:86:06:A4:61:1D:77:3F:5C:88:65:E2:BC:28:0F:68:10:A6:D3:44:47:6B:21:E9:97:53:19"
+DEFAULT_GCP_PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "fir-gemini-34ca8")
+DEFAULT_IMPERSONATE_SA = os.environ.get(
+    "GOOGLE_IMPERSONATE_SA",
+    f"gemini-cli-operator@{DEFAULT_GCP_PROJECT}.iam.gserviceaccount.com",
+)
+FIREBASE_CANDIDATE_PROJECTS = ("fir-gemini-34ca8", "antigravity-513415")
+
+PRESETS = {
+    "health_check": {
+        "description": "Termux 環境と gc2223.com モノレポ HEAD リビジョンのヘルスチェック",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": f"echo OK && uname -a && git -C {WORKSPACE} rev-parse --short HEAD",
+    },
+    "git_status": {
+        "description": "gc2223.com モノレポの git status 確認",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": "git status -sb",
+    },
+    "git_pull": {
+        "description": "gc2223.com モノレポの fast-forward 同期",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": "git pull --ff-only",
+    },
+    "check_tools": {
+        "description": "Termux 内の主要 CLI ツール導入状態チェック",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": "for c in node python3 git gh gcloud wrangler terraform gradle ollama; do printf '%s: ' \"$c\"; command -v \"$c\" || echo missing; done",
+    },
+    "cloudflare_status": {
+        "description": "gc2223.com エッジヘルス確認",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": "curl -s https://gc2223.com/health",
+    },
+    "terraform_plan": {
+        "description": "terraform_master の差分プラン確認",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": f"terraform -chdir={WORKSPACE}/terraform_master plan -input=false",
+    },
+    "wrangler_deploy": {
+        "description": "gc2223.com ステートレス MCP Worker のデプロイ",
+        "defaultWorkdir": str(WORKSPACE / "worker"),
+        "command": "wrangler deploy",
+    },
+    "ollama_status": {
+        "description": "ローカル Ollama (127.0.0.1:11434) モデル一覧確認",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": "curl -s http://127.0.0.1:11434/api/tags",
+    },
+    "backup_all": {
+        "description": "GCP + Cloudflare + GitHub/D1 統合バックアップ実行",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": f"bash {WORKSPACE}/bin/gc2223-backup",
+    },
+    "apk_update": {
+        "description": "最新リリース (antigravity-hub-latest) または最新成功 CI から AntiGravity Hub APK を自動取得し安全上書き導入",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": f"rm -rf \"${{TMPDIR:-/tmp}}/hub-apk\" && mkdir -p \"${{TMPDIR:-/tmp}}/hub-apk\" && (gh release download antigravity-hub-latest -R 17crown1901mituru/gc2223.com -p 'antigravity-hub-latest.apk' -D \"${{TMPDIR:-/tmp}}/hub-apk\" && APK_FILE=\"${{TMPDIR:-/tmp}}/hub-apk/antigravity-hub-latest.apk\" || (RUN_ID=$(gh run list -R 17crown1901mituru/gc2223.com -w android-apk-build.yml -s success -L 1 --json databaseId -q '.[0].databaseId') && gh run download \"$RUN_ID\" -R 17crown1901mituru/gc2223.com -n antigravity-debug-apk -D \"${{TMPDIR:-/tmp}}/hub-apk\" && APK_FILE=\"${{TMPDIR:-/tmp}}/hub-apk/app-debug.apk\")) && bash {WORKSPACE}/scripts/install_apk_safe.sh \"$APK_FILE\"",
+    },
+    "agw_status": {
+        "description": "agw コマンドと OrchestraAntiGravity (MCP / Hub / Termux Bridge / localcli) の統合接続状態診断",
+        "defaultWorkdir": str(WORKSPACE),
+        "command": f"bash {WORKSPACE}/bin/agw status",
+    },
+}
+
+PRESET_ALIASES = {
+    "antigravity_health": "health_check",
+    "tf_plan": "terraform_plan",
+    "agw": "agw_status",
+}
+
+MCP_ENDPOINT_URL = os.environ.get("ANTIGRAVITY_MCP_URL", "https://gc2223.com/mcp").strip() or "https://gc2223.com/mcp"
+
+
+def inspect_agw_bridge_state() -> dict:
+    """Inspect whether agw remote worker (localcli/connect) is running."""
+    running = False
+    pids = []
+    pid_file = Path.home() / ".agw-worker.pid"
+    if pid_file.exists():
+        try:
+            pid_val = int(pid_file.read_text(encoding="utf-8").strip())
+            os.kill(pid_val, 0)
+            pids.append(str(pid_val))
+            running = True
+        except Exception:
+            pass
+    if not running and shutil.which("pgrep"):
+        proc = subprocess.run(["pgrep", "-f", "antigravity/(agent/poll|localcli/connect)"], capture_output=True, text=True)
+        if proc.returncode == 0 and proc.stdout.strip():
+            pids = [p.strip() for p in proc.stdout.splitlines() if p.strip()]
+            running = len(pids) > 0
+    agw_path = shutil.which("agw") or str(WORKSPACE / "bin" / "agw")
+    return {
+        "running": running,
+        "pids": pids,
+        "agwBin": agw_path,
+        "logFile": str(Path.home() / "bridge.log"),
+        "localcliUrl": "https://gc2223.com/antigravity/localcli",
+        "hubWebUrl": "https://gc2223.com/hub",
+        "mcpUrl": MCP_ENDPOINT_URL,
+        "androidPackage": ANDROID_PACKAGE_NAME,
+    }
+
+
+def read_local_google_session() -> dict:
+    """Collect authenticated local gcloud session for loopback APK handoff (127.0.0.1 only)."""
+    if not shutil.which("gcloud"):
+        return {"ok": False, "error": "gcloud CLI is not installed in Termux"}
+
+    account = subprocess.run(
+        ["gcloud", "config", "get-value", "account"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    ).stdout.strip()
+    if account == "(unset)":
+        account = ""
+
+    project = subprocess.run(
+        ["gcloud", "config", "get-value", "project"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    ).stdout.strip()
+    if not project or project == "(unset)":
+        project = DEFAULT_GCP_PROJECT
+
+    token_proc = subprocess.run(
+        ["gcloud", "auth", "print-access-token"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    access_token = token_proc.stdout.strip() if token_proc.returncode == 0 else ""
+    if not access_token:
+        adc_proc = subprocess.run(
+            ["gcloud", "auth", "application-default", "print-access-token"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        access_token = adc_proc.stdout.strip() if adc_proc.returncode == 0 else ""
+
+    if not access_token:
+        return {
+            "ok": False,
+            "error": "No active gcloud OAuth access token. Run 'antigravity login' in Termux first.",
+        }
+
+    gh_ok = bool(shutil.which("gh")) and subprocess.run(["gh", "auth", "status"], capture_output=True, timeout=10).returncode == 0
+    cf_ok = bool(shutil.which("wrangler")) and subprocess.run(["wrangler", "whoami"], capture_output=True, timeout=10).returncode == 0
+    tf_ok = bool(shutil.which("terraform"))
+
+    return {
+        "ok": True,
+        "email": account,
+        "accessToken": access_token,
+        "gcpProjectId": project,
+        "githubOwnerRepo": "17crown1901mituru/gc2223.com",
+        "githubWorkflowFile": "android-apk-build.yml",
+        "gatewayUrl": "https://gc2223.com",
+        "providers": {
+            "gcloud": True,
+            "terraform": tf_ok,
+            "github": gh_ok,
+            "cloudflare": cf_ok,
+        },
+    }
+
+
+def sync_firebase_android_sha_fingerprints(access_token: str) -> None:
+    """Register the fixed monorepo debug keystore SHA-1 / SHA-256 on Firebase Android app if present."""
+    if not access_token:
+        return
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+        "User-Agent": "AntiGravity-CLI/3.3",
+    }
+    sha1_hex = FIXED_APK_SHA1.replace(":", "").lower()
+    sha256_hex = FIXED_APK_SHA256.replace(":", "").lower()
+
+    found_any = False
+    for project in FIREBASE_CANDIDATE_PROJECTS:
+        list_url = f"https://firebase.googleapis.com/v1beta1/projects/{project}/androidApps"
+        try:
+            req = urllib.request.Request(list_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                apps = json.loads(resp.read().decode("utf-8")).get("apps", [])
+        except Exception:
+            continue
+
+        matching = [a for a in apps if a.get("packageName") == ANDROID_PACKAGE_NAME]
+        for app in matching:
+            found_any = True
+            app_name = app.get("name", "")
+            sha_url = f"https://firebase.googleapis.com/v1beta1/{app_name}/sha"
+            try:
+                existing_req = urllib.request.Request(sha_url, headers=headers)
+                with urllib.request.urlopen(existing_req, timeout=15) as resp:
+                    existing = {
+                        c.get("shaHash", "").replace(":", "").lower()
+                        for c in json.loads(resp.read().decode("utf-8")).get("certificates", [])
+                    }
+            except Exception:
+                existing = set()
+
+            for cert_type, cert_hash, label in [
+                ("SHA_1", sha1_hex, "SHA-1"),
+                ("SHA_256", sha256_hex, "SHA-256"),
+            ]:
+                if cert_hash in existing:
+                    print(f"OK: Firebase ({project}) {ANDROID_PACKAGE_NAME} {label} 登録済み")
+                    continue
+                body = json.dumps({"shaHash": cert_hash, "certType": cert_type}).encode("utf-8")
+                try:
+                    post_req = urllib.request.Request(sha_url, data=body, headers=headers, method="POST")
+                    with urllib.request.urlopen(post_req, timeout=15):
+                        print(f"REGISTERED: Firebase ({project}) {ANDROID_PACKAGE_NAME} に {label} を自動登録しました")
+                except urllib.error.HTTPError as err:
+                    detail = err.read().decode("utf-8", errors="replace")[:180]
+                    print(f"WARN: Firebase ({project}) {label} 登録スキップ (HTTP {err.code}: {detail})")
+                except Exception as exc:
+                    print(f"WARN: Firebase ({project}) {label} 登録失敗: {exc}")
+
+    if not found_any:
+        print(f"INFO: Firebase Android アプリ ({ANDROID_PACKAGE_NAME}) が未検出です。APK 側の Termux Google 認証引き継ぎで即ログイン後に Step 3 で自動作成・SHA同期できます。")
+
+
+class BridgeHandler(BaseHTTPRequestHandler):
+    def _send_json(self, code, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _check_auth(self):
+        expected = os.environ.get("ANTIGRAVITY_LOCAL_TOKEN", "").strip()
+        if not expected:
+            return True
+        return self.headers.get("Authorization", "") == f"Bearer {expected}"
+
+    def _read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        return json.loads(raw)
+
+    def do_GET(self):
+        if not self._check_auth():
+            return self._send_json(401, {"ok": False, "error": "Unauthorized"})
+        if self.path in ("/status", "/health"):
+            return self._send_json(200, {
+                "ok": True,
+                "agentName": "AntiGravityAgent",
+                "version": "3.5.0-termux",
+                "state": "RUNNING",
+                "pid": os.getpid(),
+                "lastCommand": STATE["lastCommand"],
+                "lastExitCode": STATE["lastExitCode"],
+                "lastRunAt": STATE["lastRunAt"],
+                "requestsToday": STATE["requestsToday"],
+                "uptimeSeconds": int(time.time() - START_TIME),
+                "presets": list(PRESETS.keys()),
+                "endpoints": ["/status", "/run", "/solution", "/auth/session"],
+                "agwBridge": inspect_agw_bridge_state(),
+                "summary": "AntiGravityAgent RUNNING (127.0.0.1:8787) • OrchestraAntiGravity + agw Connected",
+            })
+        if self.path == "/auth/session":
+            session = read_local_google_session()
+            return self._send_json(200 if session.get("ok") else 401, session)
+        self._send_json(404, {"ok": False, "error": "Not Found"})
+
+    def do_POST(self):
+        if not self._check_auth():
+            return self._send_json(401, {"ok": False, "error": "Unauthorized"})
+        try:
+            data = self._read_json_body()
+        except Exception:
+            return self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+
+        if self.path == "/solution":
+            return self._handle_solution(data)
+        if self.path != "/run":
+            return self._send_json(404, {"ok": False, "error": "Not Found"})
+
+        raw_preset = str(data.get("preset", "")).strip()
+        preset = PRESET_ALIASES.get(raw_preset, raw_preset)
+        spec = PRESETS.get(preset)
+        if not spec:
+            return self._send_json(400, {
+                "ok": False,
+                "exitCode": 1,
+                "error": f"Unsupported preset: {raw_preset}",
+                "allowedPresets": list(PRESETS.keys()),
+            })
+
+        req_wd = str(data.get("workdir", "")).strip()
+        cwd = Path(os.path.expanduser(req_wd or spec["defaultWorkdir"]))
+        if not cwd.exists():
+            cwd = WORKSPACE if WORKSPACE.exists() else Path.home()
+
+        t0 = time.time()
+        proc = subprocess.run(["bash", "-lc", spec["command"]], cwd=str(cwd), capture_output=True, text=True, timeout=180)
+        dur_ms = int((time.time() - t0) * 1000)
+
+        STATE["lastCommand"] = preset
+        STATE["lastExitCode"] = proc.returncode
+        STATE["lastRunAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        STATE["requestsToday"] += 1
+
+        self._send_json(200, {
+            "ok": proc.returncode == 0,
+            "preset": preset,
+            "exitCode": proc.returncode,
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+            "durationMs": dur_ms,
+        })
+
+    def _handle_solution(self, data: dict):
+        script = WORKSPACE / "scripts" / "tf-solution.py"
+        if not script.exists():
+            return self._send_json(500, {"ok": False, "error": f"Missing {script}"})
+
+        action = str(data.get("action", "plan")).strip().lower()
+        t0 = time.time()
+        if action == "list":
+            proc = subprocess.run([sys.executable, str(script), "list"], capture_output=True, text=True, timeout=60)
+        elif action == "remove":
+            sol_id = str(data.get("id", "")).strip()
+            cmd = [sys.executable, str(script), "remove", "--id", sol_id]
+            if data.get("apply") is True:
+                cmd.append("--apply")
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        elif action in ("plan", "apply"):
+            cmd = [sys.executable, str(script), "upsert", "--json-stdin"]
+            if action == "apply":
+                cmd.append("--apply")
+            proc = subprocess.run(
+                cmd,
+                input=json.dumps(data, ensure_ascii=False),
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+        else:
+            return self._send_json(400, {"ok": False, "error": f"Unsupported action: {action}"})
+
+        dur_ms = int((time.time() - t0) * 1000)
+        STATE["lastCommand"] = f"solution:{action}"
+        STATE["lastExitCode"] = proc.returncode
+        STATE["lastRunAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        STATE["requestsToday"] += 1
+
+        try:
+            parsed = json.loads(proc.stdout)
+        except Exception:
+            parsed = {"rawStdout": proc.stdout[-3000:]}
+
+        self._send_json(200 if proc.returncode == 0 else 400, {
+            "ok": proc.returncode == 0,
+            "action": action,
+            "exitCode": proc.returncode,
+            "durationMs": dur_ms,
+            "result": parsed,
+            "stderr": proc.stderr[-2000:],
+        })
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def check_status(port: int) -> None:
+    url = f"http://127.0.0.1:{port}/status"
+    req = urllib.request.Request(url)
+    token = os.environ.get("ANTIGRAVITY_LOCAL_TOKEN", "").strip()
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            print(resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"AntiGravity Termux Bridge not reachable on {url}: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def run_chained_google_login(non_interactive: bool = False) -> None:
+    non_interactive = non_interactive or (not sys.stdin.isatty())
+    print("=== [1/5] Google アカウントログイン & ADC / SA 代理実行 (Zero-Prompt 対応) ===")
+    if not shutil.which("gcloud"):
+        print("Error: gcloud CLI が見つかりません。", file=sys.stderr)
+        sys.exit(1)
+
+    acct = subprocess.run(
+        ["gcloud", "config", "get-value", "account"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    tok_check = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True)
+    if not acct or acct == "(unset)" or tok_check.returncode != 0:
+        if non_interactive:
+            print("Error: gcloud 未ログイン（非対話モードのため中断）。初回のみ 'gcloud auth login --no-browser' を実行してください。", file=sys.stderr)
+            sys.exit(1)
+        subprocess.run(["gcloud", "auth", "login", "--no-launch-browser"], check=True)
+    else:
+        print(f"OK: gcloud ログイン済み ({acct})")
+
+    adc = subprocess.run(["gcloud", "auth", "application-default", "print-access-token"], capture_output=True, text=True)
+    if adc.returncode != 0:
+        if non_interactive:
+            print("WARN: ADC トークン未構成（非対話モードのためブラウザログインをスキップ）")
+        else:
+            print("ADC 未構成のため Google ADC ログインを開始します...")
+            subprocess.run(["gcloud", "auth", "application-default", "login", "--no-launch-browser"], check=True)
+    else:
+        print("OK: Google ADC (Terraform / SDK 認証) 有効")
+
+    subprocess.run(["gcloud", "config", "set", "project", DEFAULT_GCP_PROJECT], capture_output=True, check=False)
+    subprocess.run(["gcloud", "auth", "application-default", "set-quota-project", DEFAULT_GCP_PROJECT], capture_output=True, check=False)
+
+    imp = subprocess.run(
+        ["gcloud", "auth", "print-access-token", f"--impersonate-service-account={DEFAULT_IMPERSONATE_SA}"],
+        capture_output=True,
+        text=True,
+    )
+    if imp.returncode == 0 and imp.stdout.strip():
+        print(f"OK: キーレス SA 代理実行有効 ({DEFAULT_IMPERSONATE_SA})")
+    else:
+        print(f"WARN: SA 代理実行未確認 ({DEFAULT_IMPERSONATE_SA})")
+
+    local_bin = Path.home() / ".local" / "bin"
+    local_bin.mkdir(parents=True, exist_ok=True)
+    for name in ("agw", "antigravity"):
+        src = WORKSPACE / "bin" / name
+        dst = local_bin / name
+        if src.exists():
+            try:
+                if dst.is_symlink() or dst.exists():
+                    if dst.resolve() != src.resolve():
+                        dst.unlink()
+                        dst.symlink_to(src)
+                else:
+                    dst.symlink_to(src)
+            except Exception:
+                pass
+
+    print("\n=== [2/5] Firebase Android アプリ署名 SHA 自動同期 (APK Google OAuth 有効化) ===")
+    token_res = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True)
+    if token_res.returncode == 0 and token_res.stdout.strip():
+        sync_firebase_android_sha_fingerprints(token_res.stdout.strip())
+    else:
+        print("WARN: アクセストークン取得失敗のため Firebase SHA 同期をスキップ")
+
+    print("\n=== [3/5] 大元 Terraform Master & State 接続確認 ===")
+    if shutil.which("terraform"):
+        tf_ver = subprocess.run(["terraform", "version"], capture_output=True, text=True).stdout.splitlines()[0]
+        print(f"OK: {tf_ver} (dir: {WORKSPACE / 'terraform_master'})")
+    else:
+        print("WARN: terraform CLI 未導入")
+
+    print("\n=== [4/5] 連鎖ワークフロー連携チェック (GitHub / Cloudflare / Firebase) ===")
+    for label, cmd in [
+        ("GitHub (gh)", ["gh", "auth", "status"]),
+        ("Cloudflare (wrangler)", ["wrangler", "whoami"]),
+        ("Firebase", ["firebase", "login:list"]),
+    ]:
+        if not shutil.which(cmd[0]):
+            print(f"SKIP: {label} (CLI未導入)")
+            continue
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        print(f"{'OK' if r.returncode == 0 else 'NEEDS_LOGIN'}: {label}")
+
+    print("\n=== [5/5] gc2223.com Stateless MCP 疎通確認 ===")
+    try:
+        req = urllib.request.Request(
+            "https://gc2223.com/health",
+            headers={"User-Agent": "AntiGravity-CLI/3.3", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            print("OK:", resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"WARN: https://gc2223.com/health 到達不可 ({exc})")
+
+
+def _run_preset_direct(raw_preset: str, workdir: str = "") -> dict:
+    preset = PRESET_ALIASES.get(raw_preset.strip(), raw_preset.strip())
+    spec = PRESETS.get(preset)
+    if not spec:
+        return {
+            "ok": False,
+            "preset": raw_preset,
+            "exitCode": 1,
+            "error": f"Unsupported preset: {raw_preset}",
+            "allowedPresets": list(PRESETS.keys()),
+        }
+    cwd = Path(os.path.expanduser(workdir.strip() or spec["defaultWorkdir"]))
+    if not cwd.exists():
+        cwd = WORKSPACE if WORKSPACE.exists() else Path.home()
+    t0 = time.time()
+    proc = subprocess.run(["bash", "-lc", spec["command"]], cwd=str(cwd), capture_output=True, text=True, timeout=180)
+    return {
+        "ok": proc.returncode == 0,
+        "preset": preset,
+        "exitCode": proc.returncode,
+        "stdout": proc.stdout,
+        "stderr": proc.stderr,
+        "durationMs": int((time.time() - t0) * 1000),
+    }
+
+
+def run_preset_via_bridge(raw_preset: str, workdir: str = "", port: int = 8787) -> dict:
+    """Execute safe preset via running 127.0.0.1:<port>/run bridge, falling back to direct execution."""
+    url = f"http://127.0.0.1:{port}/run"
+    payload = {"preset": raw_preset}
+    if workdir:
+        payload["workdir"] = workdir
+    headers = {"Content-Type": "application/json", "User-Agent": "AntiGravity-CLI/3.5"}
+    token = os.environ.get("ANTIGRAVITY_LOCAL_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=190) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return _run_preset_direct(raw_preset, workdir)
+
+
+def _derive_local_virtual_alias(email: str, id_token: str = "") -> str:
+    env_alias = os.environ.get("ANTIGRAVITY_VIRTUAL_ALIAS", "").strip()
+    if env_alias:
+        return env_alias
+    if id_token and len(id_token.split(".")) >= 2:
+        try:
+            import base64
+            seg = id_token.split(".")[1]
+            seg += "=" * (-len(seg) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(seg).decode("utf-8"))
+            sub = str(claims.get("sub", "")).strip()
+            if sub:
+                digest = hashlib.sha256(sub.encode("utf-8")).hexdigest()[:12]
+                return f"u-{digest}@gc2223.com"
+        except Exception:
+            pass
+    seed = (email or os.environ.get("USER", "termux")).strip().lower()
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
+    return f"u-{digest}@gc2223.com"
+
+
+def _build_mcp_headers(include_ephemeral_tokens: bool = True) -> dict:
+    email = ""
+    access_token = ""
+    id_token = ""
+    gh_token = ""
+    gcp_project = DEFAULT_GCP_PROJECT
+    if shutil.which("gcloud"):
+        try:
+            acct = subprocess.run(["gcloud", "config", "get-value", "account"], capture_output=True, text=True, timeout=8).stdout.strip()
+            if acct and acct != "(unset)":
+                email = acct
+            proj = subprocess.run(["gcloud", "config", "get-value", "project"], capture_output=True, text=True, timeout=8).stdout.strip()
+            if proj and proj != "(unset)":
+                gcp_project = proj
+            if include_ephemeral_tokens:
+                id_res = subprocess.run(["gcloud", "auth", "print-identity-token"], capture_output=True, text=True, timeout=12)
+                if id_res.returncode == 0:
+                    id_token = id_res.stdout.strip()
+                acc_res = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True, timeout=12)
+                if acc_res.returncode == 0:
+                    access_token = acc_res.stdout.strip()
+        except Exception:
+            pass
+    if include_ephemeral_tokens and shutil.which("gh"):
+        try:
+            gh_res = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=8)
+            if gh_res.returncode == 0:
+                gh_token = gh_res.stdout.strip()
+        except Exception:
+            pass
+
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "AntiGravity-CLI/3.5.0",
+        "X-Virtual-Alias": _derive_local_virtual_alias(email, id_token),
+        "X-GCP-Project": gcp_project,
+    }
+    if id_token:
+        headers["X-Google-Id-Token"] = id_token
+    if access_token:
+        headers["X-Google-Access-Token"] = access_token
+    if gh_token:
+        headers["X-Scoped-GitHub-Token"] = gh_token
+    return headers
+
+
+def call_mcp_rpc(method: str, params: dict, include_ephemeral_tokens: bool = True) -> dict:
+    rpc_payload = {
+        "jsonrpc": "2.0",
+        "id": f"agw-cli-{int(time.time() * 1000)}",
+        "method": method,
+        "params": params,
+    }
+    headers = _build_mcp_headers(include_ephemeral_tokens=include_ephemeral_tokens)
+    req = urllib.request.Request(
+        MCP_ENDPOINT_URL,
+        data=json.dumps(rpc_payload, ensure_ascii=False).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        raw = err.read().decode("utf-8", errors="replace")
+        try:
+            return {"httpError": err.code, "body": json.loads(raw)}
+        except Exception:
+            return {"httpError": err.code, "body": raw}
+
+
+def execute_mcp_tool(tool_name: str, arguments: dict, auto_delegate: bool = True, port: int = 8787) -> int:
+    rpc_resp = call_mcp_rpc("tools/call", {"name": tool_name, "arguments": arguments})
+    if "httpError" in rpc_resp:
+        print(json.dumps(rpc_resp, ensure_ascii=False, indent=2), file=sys.stderr)
+        return 1
+    if "error" in rpc_resp:
+        print(json.dumps(rpc_resp["error"], ensure_ascii=False, indent=2), file=sys.stderr)
+        return 1
+
+    result = rpc_resp.get("result", {})
+    is_error = bool(result.get("isError", False))
+    content = result.get("content", [])
+    text = "\n".join(str(item.get("text", "")) for item in content if isinstance(item, dict) and item.get("text"))
+    parsed = None
+    try:
+        parsed = json.loads(text) if text else None
+    except Exception:
+        parsed = None
+
+    if auto_delegate and isinstance(parsed, dict):
+        action = parsed.get("action")
+        if action == "DELEGATE_TO_APK" and parsed.get("connector") == "termux_cli":
+            vargs = parsed.get("validatedArgs") or {}
+            preset = str(vargs.get("preset", "")).strip()
+            workdir = str(vargs.get("workdir", "")).strip()
+            if preset:
+                step_res = run_preset_via_bridge(preset, workdir, port=port)
+                out = {
+                    "ok": step_res.get("ok", False),
+                    "mode": "MCP_DELEGATED_LOCAL_EXEC",
+                    "toolName": tool_name,
+                    "delegatedPreset": preset,
+                    "result": step_res,
+                }
+                print(json.dumps(out, ensure_ascii=False, indent=2))
+                return 0 if out["ok"] else 1
+        elif action == "DELEGATE_PIPELINE_TO_APK" and isinstance(parsed.get("steps"), list):
+            step_outputs = []
+            all_ok = True
+            for step in parsed["steps"]:
+                if step.get("connector") != "termux_cli":
+                    continue
+                preset = str(step.get("preset", "")).strip()
+                workdir = str(step.get("workdir", "")).strip()
+                res = run_preset_via_bridge(preset, workdir, port=port)
+                step_outputs.append({
+                    "step": step.get("step"),
+                    "label": step.get("label"),
+                    "preset": preset,
+                    "ok": res.get("ok", False),
+                    "exitCode": res.get("exitCode"),
+                    "durationMs": res.get("durationMs"),
+                    "stdout": res.get("stdout", ""),
+                    "stderr": res.get("stderr", ""),
+                })
+                if not res.get("ok", False):
+                    all_ok = False
+                    break
+            out = {
+                "ok": all_ok,
+                "mode": "MCP_DELEGATED_PIPELINE_LOCAL_EXEC",
+                "playbookId": parsed.get("playbookId"),
+                "title": parsed.get("title"),
+                "steps": step_outputs,
+            }
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return 0 if all_ok else 1
+
+    print(text if text else json.dumps(result, ensure_ascii=False, indent=2))
+    return 1 if is_error else 0
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8787"))
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "serve":
+        server = ThreadingHTTPServer(("127.0.0.1", port), BridgeHandler)
+        print(f"AntiGravity Termux Bridge listening on http://127.0.0.1:{port}", flush=True)
+        server.serve_forever()
+    elif cmd == "status":
+        check_status(port)
+    elif cmd == "login":
+        non_int = "--non-interactive" in sys.argv[2:]
+        run_chained_google_login(non_interactive=non_int)
+    elif cmd == "presets":
+        for k, v in PRESETS.items():
+            print(f"{k}: {v['description']}")
+    elif cmd == "run":
+        if len(sys.argv) < 3:
+            print("Usage: antigravity run <preset> [workdir]", file=sys.stderr)
+            sys.exit(1)
+        wd = sys.argv[3] if len(sys.argv) > 3 else ""
+        res = run_preset_via_bridge(sys.argv[2], wd, port=port)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        sys.exit(0 if res.get("ok") else 1)
+    elif cmd == "tools":
+        resp = call_mcp_rpc("tools/list", {}, include_ephemeral_tokens=False)
+        tools = resp.get("result", {}).get("tools", [])
+        if not tools:
+            print(json.dumps(resp, ensure_ascii=False, indent=2), file=sys.stderr)
+            sys.exit(1)
+        for t in tools:
+            print(f"- {t.get('name')}: {t.get('description', '')}")
+    elif cmd == "mcp":
+        args_list = sys.argv[2:]
+        auto_delegate = True
+        if "--no-delegate" in args_list:
+            auto_delegate = False
+            args_list = [a for a in args_list if a != "--no-delegate"]
+        if not args_list:
+            print("Usage: antigravity mcp [--no-delegate] <tool_name> [json_args]", file=sys.stderr)
+            sys.exit(1)
+        tool_name = args_list[0]
+        raw_json = " ".join(args_list[1:]).strip()
+        parsed_args = {}
+        if raw_json:
+            try:
+                parsed_args = json.loads(raw_json)
+            except Exception as exc:
+                print(f"Invalid JSON arguments: {exc}", file=sys.stderr)
+                sys.exit(1)
+        sys.exit(execute_mcp_tool(tool_name, parsed_args, auto_delegate=auto_delegate, port=port))
+    elif cmd in ("orchestrate", "orch"):
+        args_list = sys.argv[2:]
+        auto_delegate = True
+        if "--no-delegate" in args_list:
+            auto_delegate = False
+            args_list = [a for a in args_list if a != "--no-delegate"]
+        query = " ".join(args_list).strip()
+        if not query:
+            print("Usage: antigravity orchestrate [--no-delegate] <prompt_or_playbook>", file=sys.stderr)
+            sys.exit(1)
+        known_playbooks = {
+            "sync_and_deploy_mcp",
+            "full_backup",
+            "system_health_check",
+            "sync_and_update_apk",
+            "build_antigravity_hub",
+            "terraform_plan_check",
+        }
+        mcp_args = {"playbook": query} if query in known_playbooks else {"prompt": query}
+        sys.exit(execute_mcp_tool("orchestrate_operation", mcp_args, auto_delegate=auto_delegate, port=port))
+    else:
+        print("Usage: antigravity {serve|status|login|presets|run|tools|mcp|orchestrate}")

@@ -18,3 +18,29 @@ local.properties
 debug.keystore
 *-debug.log
 node_modules/
+
+# Local backups and embedded external repositories
+*.bak
+*.bak-*
+terraform-provider-google/
+terraform-provider-scaffolding-framework/
+
+# OAuth / ADC / Firebase local credentials & tokens (never commit)
+client_secret*.json
+token*.json
+service-account*.json
+*-key.json
+google-services.json
+generated_keys/
+
+# Terraform & local runtime artifacts
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan*
+__pycache__/
+.venv/
+venv/
+backups/
+*.sql.gz

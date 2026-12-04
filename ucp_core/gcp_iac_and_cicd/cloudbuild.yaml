@@ -1,0 +1,63 @@
+substitutions:
+  _ENV: "staging"
+  _REGION: "us-central1"
+  _REPO_NAME: "ucp-repo"
+  _SERVICE_NAME: "ucp-commerce-server-staging"
+
+steps:
+  - name: "python:3.12-slim"
+    id: "unit-test-ucp-ap2"
+    entrypoint: "python3"
+    dir: "ucp_core/ucp_backend_python"
+    args:
+      - "-c"
+      - |
+        from ap2_crypto import validate_authority_binding, create_detached_merchant_authorization, verify_checkout_mandate
+        assert validate_authority_binding("dev.ucp.shopping.checkout", "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json")
+        sig = create_detached_merchant_authorization({"id": "chk_cb", "status": "incomplete"}, "test-secret")
+        assert ".." in sig and verify_checkout_mandate(f"sd-jwt-kb:{sig[:32]}", sig)
+        print("Cloud Build Step 1: UCP 2026-08-25 & AP2 unit tests passed!")
+
+  - name: "gcr.io/cloud-builders/docker"
+    id: "build-and-push-image"
+    args:
+      - "build"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/ucp-server:${SHORT_SHA}"
+      - "ucp_core/ucp_backend_python"
+
+  - name: "gcr.io/cloud-builders/docker"
+    id: "push-image"
+    args:
+      - "push"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/ucp-server:${SHORT_SHA}"
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    id: "deploy-preview-no-traffic"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        gcloud run deploy "${_SERVICE_NAME}" \
+          --project="${PROJECT_ID}" \
+          --region="${_REGION}" \
+          --image="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/ucp-server:${SHORT_SHA}" \
+          --no-traffic \
+          --tag="preview-${SHORT_SHA}"
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    id: "promote-traffic-100"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        gcloud run services update-traffic "${_SERVICE_NAME}" \
+          --project="${PROJECT_ID}" \
+          --region="${_REGION}" \
+          --to-latest
+
+images:
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/ucp-server:${SHORT_SHA}"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

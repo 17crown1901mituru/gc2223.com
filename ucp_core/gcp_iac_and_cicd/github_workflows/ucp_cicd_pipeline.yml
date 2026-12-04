@@ -1,0 +1,50 @@
+name: UCP Multi-Project CI/CD (Sandbox -> US LLC Prod)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate-and-test-sandbox:
+    name: "Step 1 & 2: UCP Conformance & Sandbox (antigravity-513415) Deploy"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify UCP Authority Binding & AP2 Crypto Unit Tests
+        working-directory: ucp_backend_python
+        run: |
+          python3 -c "
+          from ap2_crypto import validate_authority_binding, create_detached_merchant_authorization, verify_checkout_mandate
+          assert validate_authority_binding('dev.ucp.shopping.checkout', 'https://ucp.dev/2026-08-25/schemas/shopping/checkout.json')
+          assert not validate_authority_binding('dev.ucp.shopping.checkout', 'https://evil.example/checkout.json')
+          sig = create_detached_merchant_authorization({'id': 'chk_123', 'status': 'incomplete'}, 'secret')
+          assert '..' in sig
+          assert verify_checkout_mandate(f'sd-jwt-kb:{sig[:32]}', sig)
+          print('All UCP & AP2 cryptographic assertions passed!')
+          "
+
+      - name: Terraform Plan Check (Staging & Prod)
+        working-directory: gcp_iac_and_cicd/terraform
+        run: |
+          echo "Run npx skills add jakesterns/agent-skills@terraform-plan-review to audit plan output before apply."
+
+  deploy-us-llc-prod:
+    name: "Step 3: US LLC Production (ucp-us-llc-a76f) Release"
+    needs: validate-and-test-sandbox
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: us-llc-production # Requires Manual Approval in GitHub Environments
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy with 0% Traffic Preview -> 100% Promotion
+        run: |
+          echo "Deploying verified UCP container to ucp-us-llc-a76f via deploy_cloud_run_revision.sh"

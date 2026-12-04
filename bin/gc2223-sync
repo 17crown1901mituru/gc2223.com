@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Unified monorepo sync for gc2223-workspace.
+
+1. Commits and pushes ~/gc2223_workspace directly to GitHub (origin/main) without force-push mirroring.
+2. Syncs lightweight repository index/text snapshots to https://gc2223.com/api/repo/sync-batch (D1).
+
+Usage:
+  gc2223-sync              # GitHub push + gc2223.com D1 sync
+  gc2223-sync --git-only   # GitHub commit & push only
+  gc2223-sync --d1-only    # gc2223.com D1 sync only
+  gc2223-sync -m "msg"     # Custom commit message
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+WORKSPACE = Path(os.environ.get("GC2223_HOME", Path(__file__).resolve().parent.parent)).resolve()
+
+EXCLUDE_DIRS = {
+    ".git", "node_modules", ".terraform", ".venv", "venv", "env",
+    "__pycache__", ".next", "dist", "build", ".gradle", ".idea",
+    "backups_archive", ".wrangler", ".cache", "agy_tasks",
+}
+EXCLUDE_EXTS = {
+    ".tfstate", ".backup", ".root_backup", ".jks", ".keystore", ".pem", ".key",
+    ".apk", ".aab", ".idsig", ".pyc", ".db", ".sqlite", ".sql", ".dump",
+    ".zip", ".tar", ".gz", ".7z", ".gguf", ".bin", ".onnx", ".safetensors",
+    ".pt", ".pth", ".so", ".jar", ".aar", ".wasm", ".mp4", ".mov",
+}
+EXCLUDE_NAMES = {
+    ".env", ".env.local", ".env.production", "credentials.json",
+    "service-account.json", "google-services.json", ".bash_history", ".boto",
+}
+TEXT_EXTS = {
+    ".py", ".ts", ".js", ".tsx", ".jsx", ".json", ".md", ".sh", ".tf",
+    ".tfvars", ".yml", ".yaml", ".toml", ".txt", ".kt", ".java", ".xml",
+    ".gradle", ".html", ".css", ".jsonc",
+}
+
+
+def run_git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=str(WORKSPACE), check=check)
+
+
+def sync_git(message: str) -> None:
+    if not (WORKSPACE / ".git").exists():
+        raise SystemExit(f"Error: {WORKSPACE} is not a git repository. Run scripts/termux-setup.sh first.")
+
+    run_git("add", "-A")
+    diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=str(WORKSPACE))
+    if diff.returncode != 0:
+        run_git("commit", "-m", message)
+    else:
+        print("No local changes to commit.")
+
+    run_git("pull", "--rebase", "--autostash", "origin", "main", check=False)
+    run_git("push", "origin", "main")
+    print("Synced monorepo to GitHub (origin/main).")
+
+
+def get_token() -> str:
+    return subprocess.check_output(["gcloud", "auth", "print-identity-token"], text=True).strip()
+
+
+def post_json(url: str, payload: dict, token: str) -> dict:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "gc2223-sync/3.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as res:
+        return json.loads(res.read().decode("utf-8"))
+
+
+def sync_d1() -> None:
+    records = []
+    seen_dirs = set()
+
+    for root, dirs, files in os.walk(WORKSPACE):
+        rel_root = Path(root).relative_to(WORKSPACE)
+        dirs[:] = sorted([d for d in dirs if d not in EXCLUDE_DIRS and not d.startswith(".terraform")])
+
+        parent_str = "" if str(rel_root) == "." else rel_root.as_posix()
+        for d in dirs:
+            d_path = f"{parent_str}/{d}" if parent_str else d
+            if d_path not in seen_dirs:
+                seen_dirs.add(d_path)
+                records.append({"path": d_path, "parent": parent_str, "name": d, "is_dir": 1, "size": 0, "content": None})
+
+        for f in sorted(files):
+            if f in EXCLUDE_NAMES or f.endswith(tuple(EXCLUDE_EXTS)) or ".tfstate" in f:
+                continue
+            src_file = Path(root) / f
+            if not src_file.is_file() or src_file.is_symlink():
+                continue
+            fsize = src_file.stat().st_size
+            if fsize > 1 * 1024 * 1024:
+                continue
+
+            f_path = f"{parent_str}/{f}" if parent_str else f
+            content = None
+            if src_file.suffix.lower() in TEXT_EXTS and fsize <= 150 * 1024:
+                try:
+                    content = src_file.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    content = None
+            records.append({"path": f_path, "parent": parent_str, "name": f, "is_dir": 0, "size": fsize, "content": content})
+
+    token = get_token()
+    batch_size = 60
+    for i in range(0, len(records), batch_size):
+        chunk = records[i:i + batch_size]
+        post_json("https://gc2223.com/api/repo/sync-batch", {"reset": (i == 0), "items": chunk}, token)
+    print(f"Synced {len(records)} entries to https://gc2223.com/repo/")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Sync unified gc2223-workspace monorepo")
+    parser.add_argument("--git-only", action="store_true", help="Only commit and push to GitHub")
+    parser.add_argument("--d1-only", action="store_true", help="Only sync index to gc2223.com D1")
+    parser.add_argument("-m", "--message", default=None, help="Git commit message")
+    args = parser.parse_args()
+
+    msg = args.message or f"chore(sync): gc2223-workspace snapshot {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+
+    if not args.d1_only:
+        sync_git(msg)
+    if not args.git_only:
+        try:
+            sync_d1()
+        except Exception as exc:
+            print(f"Warning: gc2223.com D1 sync skipped/failed ({exc})", file=sys.stderr)
+            if args.d1_only:
+                raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

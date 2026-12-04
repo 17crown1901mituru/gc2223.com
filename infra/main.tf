@@ -21,7 +21,7 @@ terraform {
 
 variable "gcp_project_id" {
   type    = string
-  default = "gen-lang-client-0439741065"
+  default = "fir-gemini-34ca8"
 }
 
 variable "gcp_region" {
@@ -31,12 +31,30 @@ variable "gcp_region" {
 
 variable "billing_account_id" {
   type    = string
-  default = ""
+  default = "018B56-A92768-5CE8CE"
+}
+
+variable "budget_currency_code" {
+  type        = string
+  default     = "JPY"
+  description = "Must match the linked Cloud Billing account currency (e.g. JPY or USD)."
+}
+
+variable "budget_amount_units" {
+  type        = string
+  default     = "450"
+  description = "Monthly budget threshold amount in budget_currency_code (~$3/mo / ~$0.10/day)."
 }
 
 variable "alert_email" {
   type    = string
   default = "gc2223.com@gmail.com"
+}
+
+variable "operator_member" {
+  type        = string
+  default     = "user:gc2223.com@gmail.com"
+  description = "IAM principal allowed to impersonate the CLI operator SA and manage OAuth client secrets."
 }
 
 variable "cloudflare_account_id" {
@@ -70,8 +88,15 @@ variable "gcp_region_cfe_score" {
 }
 
 variable "github_repo" {
-  type    = string
-  default = "gc2223-com/gc2223_workspace"
+  type        = string
+  default     = "17crown1901mituru/gc2223-workspace"
+  description = "Primary GitHub repository allowed via Workload Identity Federation."
+}
+
+variable "additional_github_repos" {
+  type        = list(string)
+  default     = ["17crown1901mituru/gc2223.com"]
+  description = "Additional GitHub repositories allowed via Workload Identity Federation."
 }
 
 variable "llm_container_image" {
@@ -110,16 +135,23 @@ variable "enable_workforce_quota_alert" {
 }
 
 provider "google" {
-  project = var.gcp_project_id
-  region  = var.gcp_region
+  project               = var.gcp_project_id
+  region                = var.gcp_region
+  user_project_override = true
+  billing_project       = var.gcp_project_id
   default_labels = {
     managed_by = "terraform"
     system     = "antigravity"
+    env        = "production"
   }
 }
 
+data "google_project" "current" {
+  project_id = var.gcp_project_id
+}
+
 provider "cloudflare" {
-  # Cloudflare Workers deploys natively via Workers Builds Git integration (keyless OAuth GitHub App)
+  # Reads CLOUDFLARE_API_TOKEN from environment if Terraform manages Cloudflare resources
 }
 
 locals {
@@ -127,15 +159,20 @@ locals {
     "run.googleapis.com",
     "aiplatform.googleapis.com",
     "generativelanguage.googleapis.com",
+    "secretmanager.googleapis.com",
     "workflows.googleapis.com",
     "billingbudgets.googleapis.com",
     "monitoring.googleapis.com",
+    "logging.googleapis.com",
+    "cloudtrace.googleapis.com",
     "cloudquotas.googleapis.com",
     "orgpolicy.googleapis.com",
     "pubsub.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
-    "sts.googleapis.com"
+    "sts.googleapis.com",
+    "serviceusage.googleapis.com",
+    "cloudresourcemanager.googleapis.com"
   ])
   email_routes              = toset(["ci-heal", "tf", "task", "crawl"])
   r2_termux_retention_days  = 30
@@ -161,6 +198,91 @@ resource "google_service_account" "cloudrun_runtime" {
   depends_on   = [google_project_service.apis]
 }
 
+resource "google_service_account" "cli_operator" {
+  account_id   = "gemini-cli-operator"
+  display_name = "Gemini CLI Keyless Impersonation SA"
+  depends_on   = [google_project_service.apis]
+}
+
+# Least-privilege IAM for Cloud Run attached Service Account (Vertex AI ADC + Observability)
+locals {
+  cloudrun_runtime_roles = toset([
+    "roles/aiplatform.user",
+    "roles/logging.logWriter",
+    "roles/monitoring.metricWriter",
+    "roles/cloudtrace.agent"
+  ])
+  github_orchestrator_roles = toset([
+    "roles/run.admin",
+    "roles/iam.serviceAccountUser",
+    "roles/serviceusage.serviceUsageConsumer",
+    "roles/secretmanager.viewer",
+    "roles/viewer"
+  ])
+  cli_operator_roles = toset([
+    "roles/aiplatform.user",
+    "roles/serviceusage.serviceUsageConsumer"
+  ])
+}
+
+resource "google_project_iam_member" "cloudrun_runtime_roles" {
+  for_each = local.cloudrun_runtime_roles
+  project  = var.gcp_project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.cloudrun_runtime.email}"
+}
+
+resource "google_project_iam_member" "github_orchestrator_roles" {
+  for_each = local.github_orchestrator_roles
+  project  = var.gcp_project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.github_orchestrator.email}"
+}
+
+resource "google_project_iam_member" "cli_operator_roles" {
+  for_each = local.cli_operator_roles
+  project  = var.gcp_project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.cli_operator.email}"
+}
+
+# Allow operator to impersonate cli_operator via short-lived OAuth tokens (no static JSON keys)
+resource "google_service_account_iam_member" "cli_operator_impersonation" {
+  service_account_id = google_service_account.cli_operator.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = var.operator_member
+}
+
+# Secret Manager container for OAuth 2.0 client_secret.json (versions uploaded out-of-band, never in tfstate)
+resource "google_secret_manager_secret" "gemini_oauth_client_secret" {
+  secret_id = "gemini-oauth-client-secret"
+  replication {
+    auto {}
+  }
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_iam_member" "cloudrun_oauth_secret_accessor" {
+  project   = var.gcp_project_id
+  secret_id = google_secret_manager_secret.gemini_oauth_client_secret.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.cloudrun_runtime.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "operator_oauth_secret_manager" {
+  project   = var.gcp_project_id
+  secret_id = google_secret_manager_secret.gemini_oauth_client_secret.secret_id
+  role      = "roles/secretmanager.secretVersionManager"
+  member    = var.operator_member
+}
+
+resource "google_secret_manager_secret_iam_member" "operator_oauth_secret_accessor" {
+  project   = var.gcp_project_id
+  secret_id = google_secret_manager_secret.gemini_oauth_client_secret.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = var.operator_member
+}
+
 # Data Access Audit Logs for STS & IAM Credentials (traceable without storing secrets)
 resource "google_project_iam_audit_config" "sts_audit" {
   count   = var.enable_sts_audit_logs ? 1 : 0
@@ -178,11 +300,43 @@ resource "google_project_iam_audit_config" "sts_audit" {
   }
 }
 
-resource "google_project_iam_audit_config" "iamcreds_audit" {
+resource "google_project_iam_audit_config" "iam_audit" {
   count   = var.enable_sts_audit_logs ? 1 : 0
   project = var.gcp_project_id
-  service = "iamcredentials.googleapis.com"
+  service = "iam.googleapis.com"
 
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+}
+
+resource "google_project_iam_audit_config" "aiplatform_audit" {
+  count   = var.enable_sts_audit_logs ? 1 : 0
+  project = var.gcp_project_id
+  service = "aiplatform.googleapis.com"
+
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+}
+
+resource "google_project_iam_audit_config" "secretmanager_audit" {
+  count   = var.enable_sts_audit_logs ? 1 : 0
+  project = var.gcp_project_id
+  service = "secretmanager.googleapis.com"
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
   audit_log_config {
     log_type = "DATA_READ"
   }
@@ -218,6 +372,18 @@ resource "google_cloud_run_v2_service" "llm_runtime" {
         value = var.gcp_project_id
       }
       env {
+        name  = "GCP_LOCATION"
+        value = "global"
+      }
+      env {
+        name  = "GOOGLE_GENAI_USE_VERTEXAI"
+        value = "true"
+      }
+      env {
+        name  = "OAUTH_CLIENT_SECRET_NAME"
+        value = google_secret_manager_secret.gemini_oauth_client_secret.secret_id
+      }
+      env {
         name  = "COST_GUARD_DAILY_USD"
         value = "0.10"
       }
@@ -232,6 +398,10 @@ resource "google_cloud_run_v2_service" "llm_runtime" {
     }
   }
 
+  lifecycle {
+    ignore_changes = [scaling]
+  }
+
   depends_on = [google_project_service.apis]
 }
 
@@ -239,6 +409,13 @@ resource "google_cloud_run_v2_service" "llm_runtime" {
 resource "google_pubsub_topic" "budget_alerts" {
   name       = "antigravity-budget-guard"
   depends_on = [google_project_service.apis]
+}
+
+resource "google_pubsub_topic_iam_member" "budget_alerts_publisher" {
+  project = var.gcp_project_id
+  topic   = google_pubsub_topic.budget_alerts.name
+  role    = "roles/pubsub.publisher"
+  member  = "serviceAccount:billing-budget-alert@system.gserviceaccount.com"
 }
 
 resource "google_pubsub_subscription" "budget_hook_push" {
@@ -267,13 +444,13 @@ resource "google_billing_budget" "daily_guard" {
   display_name    = "AntiGravity $0.10/day ($3/mo) Guard"
 
   budget_filter {
-    projects = ["projects/${var.gcp_project_id}"]
+    projects = ["projects/${data.google_project.current.number}"]
   }
 
   amount {
     specified_amount {
-      currency_code = "USD"
-      units         = "3"
+      currency_code = var.budget_currency_code
+      units         = var.budget_amount_units
     }
   }
 
@@ -285,6 +462,8 @@ resource "google_billing_budget" "daily_guard" {
     monitoring_notification_channels = [google_monitoring_notification_channel.email_alert.id]
     pubsub_topic                     = google_pubsub_topic.budget_alerts.id
   }
+
+  depends_on = [google_pubsub_topic_iam_member.budget_alerts_publisher]
 }
 
 # Cloud Quotas 80% Saturation Alert Policy
@@ -394,7 +573,7 @@ resource "google_iam_workload_identity_pool_provider" "github_oidc" {
     "google.subject"       = "assertion.sub"
     "attribute.repository" = "assertion.repository"
   }
-  attribute_condition = "assertion.repository == '${var.github_repo}'"
+  attribute_condition = "assertion.repository in ${jsonencode(distinct(concat([var.github_repo], var.additional_github_repos)))}"
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
   }
@@ -404,6 +583,13 @@ resource "google_service_account_iam_member" "wif_binding" {
   service_account_id = google_service_account.github_orchestrator.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github_pool.name}/attribute.repository/${var.github_repo}"
+}
+
+resource "google_service_account_iam_member" "wif_binding_additional" {
+  for_each           = toset([for repo in var.additional_github_repos : repo if repo != var.github_repo])
+  service_account_id = google_service_account.github_orchestrator.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github_pool.name}/attribute.repository/${each.value}"
 }
 
 # Org Policy Guardrails: Disable SA Key Creation/Upload, Auto-Disable Leaked Keys, TLS 1.2+
@@ -515,4 +701,12 @@ output "orchestrator_service_account_email" {
 
 output "cloudrun_runtime_service_account_email" {
   value = google_service_account.cloudrun_runtime.email
+}
+
+output "cli_operator_service_account_email" {
+  value = google_service_account.cli_operator.email
+}
+
+output "oauth_client_secret_id" {
+  value = google_secret_manager_secret.gemini_oauth_client_secret.secret_id
 }

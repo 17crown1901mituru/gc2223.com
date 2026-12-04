@@ -1,0 +1,33 @@
+{
+  "name": "cloudflare",
+  "version": "1.0.0",
+  "description": "```bash git clone git@github.com:17crown1901mituru/gc2223-cloudflare-infra-.git ~/gc2223_workspace/cloudflare cd ~/gc2223_workspace/cloudflare wrangler login ./restore.sh",
+  "keywords": [],
+  "homepage": "https://github.com/17crown1901mituru/gc2223-cloudflare-infra-#readme",
+  "bugs": {
+    "url": "https://github.com/17crown1901mituru/gc2223-cloudflare-infra-/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/17crown1901mituru/gc2223-cloudflare-infra-.git"
+  },
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "cloudflare": "^7.3.0",
+    "hono": "^4.13.14",
+    "oxc-transform": "^0.158.0",
+    "postal-mime": "^4.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261031.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.161.0"
+  },
+  "allowScripts": {
+    "cloudflare@7.3.0": true
+  }
+}

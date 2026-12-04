@@ -1,0 +1,43 @@
+{
+  "ucp_version": "2026-08-25",
+  "locations": [
+    {
+      "id": "loc_sf_flagship",
+      "name": "UCP Floral Studio - San Francisco Flagship",
+      "address": {
+        "street_address": "100 Market St",
+        "locality": "San Francisco",
+        "region": "CA",
+        "postal_code": "94105",
+        "country": "US"
+      },
+      "geo": {
+        "latitude": 37.7936,
+        "longitude": -122.3958
+      },
+      "serves": {
+        "pickup": true,
+        "in_store_shopping": true
+      }
+    },
+    {
+      "id": "loc_ny_soho",
+      "name": "UCP Floral Studio - SoHo Boutique",
+      "address": {
+        "street_address": "450 Broadway",
+        "locality": "New York",
+        "region": "NY",
+        "postal_code": "10013",
+        "country": "US"
+      },
+      "geo": {
+        "latitude": 40.7209,
+        "longitude": -74.0007
+      },
+      "serves": {
+        "pickup": true,
+        "in_store_shopping": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+name: Cloud Terraform Solution Engine ($0 Guarded)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Terraform action (plan / apply / remove / list)"
+        required: false
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+          - remove
+          - list
+      solution_id:
+        description: "Solution ID (required for upsert/remove)"
+        required: false
+        type: string
+        default: ""
+      solution_type:
+        description: "Target type (cloudflare / gcp / standalone / workspace / external_provider)"
+        required: false
+        type: choice
+        default: cloudflare
+        options:
+          - cloudflare
+          - gcp
+          - standalone
+          - workspace
+          - external_provider
+      provider:
+        description: "Zero-cost provider name"
+        required: false
+        type: string
+        default: cloudflare
+      description:
+        description: "Solution description"
+        required: false
+        type: string
+        default: ""
+      code_b64:
+        description: "Base64-encoded solution source code (for plan/apply upsert)"
+        required: false
+        type: string
+        default: ""
+      commit_manifest:
+        description: "Commit updated agent_solutions.auto.tfvars.json back to main on apply/remove"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: cloud-terraform-engine-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  terraform-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_MASTER_WIF_PROVIDER || 'projects/67300870864/locations/global/workloadIdentityPools/github-actions-pool/providers/github-oidc' }}
+      GCP_TERRAFORM_SA: ${{ vars.GCP_TERRAFORM_SA || 'github-terraform-runner@antigravity-513415.iam.gserviceaccount.com' }}
+    steps:
+      - name: Checkout monorepo
+        uses: actions/checkout@v4
+
+      - name: Authenticate to GCP (Keyless WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_TERRAFORM_SA }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "latest"
+          terraform_wrapper: false
+
+      - name: Terraform Init & Validate
+        run: |
+          terraform -chdir=terraform_master init -input=false
+          terraform -chdir=terraform_master validate
+
+      - name: Execute Zero-Cost Solution Engine (scripts/tf-solution.py)
+        env:
+          INPUT_ACTION: ${{ inputs.action || 'plan' }}
+          INPUT_ID: ${{ inputs.solution_id }}
+          INPUT_TYPE: ${{ inputs.solution_type || 'cloudflare' }}
+          INPUT_PROVIDER: ${{ inputs.provider || 'cloudflare' }}
+          INPUT_DESC: ${{ inputs.description }}
+          INPUT_CODE_B64: ${{ inputs.code_b64 }}
+        run: |
+          python3 - << 'PYEOF'
+          import base64, json, os, subprocess, sys
+
+          action = os.environ.get("INPUT_ACTION", "plan").strip().lower()
+          sol_id = os.environ.get("INPUT_ID", "").strip()
+          sol_type = os.environ.get("INPUT_TYPE", "cloudflare").strip().lower()
+          provider = os.environ.get("INPUT_PROVIDER", sol_type).strip()
+          desc = os.environ.get("INPUT_DESC", "").strip()
+          code_b64 = os.environ.get("INPUT_CODE_B64", "").strip()
+          code = base64.b64decode(code_b64).decode("utf-8") if code_b64 else ""
+
+          if action == "list":
+              sys.exit(subprocess.call(["python3", "scripts/tf-solution.py", "list"]))
+
+          if action == "remove":
+              if not sol_id:
+                  raise SystemExit("solution_id is required for remove")
+              cmd = ["python3", "scripts/tf-solution.py", "remove", "--id", sol_id, "--apply"]
+              sys.exit(subprocess.call(cmd))
+
+          if sol_id and code.strip():
+              payload = {
+                  "action": action,
+                  "id": sol_id,
+                  "type": sol_type,
+                  "provider": provider,
+                  "description": desc,
+                  "code": code,
+              }
+              cmd = ["python3", "scripts/tf-solution.py", "upsert", "--json-stdin"]
+              if action == "apply":
+                  cmd.append("--apply")
+              proc = subprocess.run(cmd, input=json.dumps(payload), text=True)
+              sys.exit(proc.returncode)
+
+          # Plan-only drift check across zero-cost solution & vault targets
+          targets = [
+              "-target=terraform_data.agent_sol_cf",
+              "-target=terraform_data.agent_sol_gh",
+              "-target=terraform_data.agent_sol_ext",
+              "-target=google_cloud_run_v2_service.agent_sol",
+              "-target=google_secret_manager_secret.provider_vault",
+          ]
+          tf_cmd = ["terraform", "-chdir=terraform_master", "apply", "-auto-approve", "-input=false", *targets] \
+              if action == "apply" else ["terraform", "-chdir=terraform_master", "plan", "-input=false", *targets]
+          sys.exit(subprocess.call(tf_cmd))
+          PYEOF
+
+      - name: Persist updated solution manifest to GitHub (Single Source of Truth)
+        if: ${{ (inputs.action == 'apply' || inputs.action == 'remove') && (inputs.commit_manifest == true || inputs.commit_manifest == 'true') }}
+        run: |
+          if [ -n "$(git status --porcelain terraform_master/agent_solutions.auto.tfvars.json)" ]; then
+            git config user.name "AntiGravity Cloud Engine"
+            git config user.email "antigravity-bot@gc2223.com"
+            git add terraform_master/agent_solutions.auto.tfvars.json
+            git commit -m "chore(terraform): update agent_solutions manifest via cloud engine [skip ci]"
+            git push origin HEAD:main
+          else
+            echo "No manifest changes to commit."
+          fi

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Unified backup entrypoint: GCP state/IAM/Secrets + Cloudflare D1/DNS/Email + GitHub & gc2223.com sync
+set -euo pipefail
+
+WS="${GC2223_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+cd "$WS"
+
+echo "=== [1/3] GCP IAM / Secrets / Terraform State backup ==="
+bash "$WS/terraform_master/backup-gcp.sh" --no-push || echo "Warning: GCP backup partial/skipped"
+
+echo "=== [2/3] Cloudflare D1 / DNS / Email Rules / Worker Routes backup ==="
+bash "$WS/cloudflare/backup.sh" --no-push || echo "Warning: Cloudflare backup partial/skipped"
+
+echo "=== [3/3] Unified GitHub & gc2223.com monorepo sync ==="
+python3 "$WS/bin/gc2223-sync" -m "chore(backup): unified GCP + Cloudflare snapshot $(date '+%F %T')" "$@"

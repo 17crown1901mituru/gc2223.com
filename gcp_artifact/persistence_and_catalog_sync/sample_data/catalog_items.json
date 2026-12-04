@@ -1,0 +1,32 @@
+{
+  "ucp_version": "2026-08-25",
+  "items": [
+    {
+      "id": "prod_roses",
+      "title": "Flower Bouquet - Premium Red Roses (12 Stems)",
+      "price": 2500,
+      "currency": "USD",
+      "category": "floral.bouquets",
+      "available": true,
+      "fulfillment_methods": ["shipping", "pickup"]
+    },
+    {
+      "id": "prod_orchids",
+      "title": "White Phalaenopsis Orchid Ceramic Pot",
+      "price": 4800,
+      "currency": "USD",
+      "category": "floral.indoor_plants",
+      "available": true,
+      "fulfillment_methods": ["shipping", "pickup"]
+    },
+    {
+      "id": "prod_vase_glass",
+      "title": "Handblown Minimalist Cylinder Glass Vase",
+      "price": 1800,
+      "currency": "USD",
+      "category": "home.accessories",
+      "available": true,
+      "fulfillment_methods": ["shipping"]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "openrpc": "1.3.2",
+  "info": {
+    "title": "UCP × Google Ads Attribution & Conversion MCP Service",
+    "version": "2026-08-25"
+  },
+  "methods": [
+    {
+      "name": "ads_upload_ucp_conversion",
+      "summary": "Uploads a completed UCP checkout session (with gclid/Enhanced Conversions) to Google Ads API.",
+      "params": [
+        {"name": "customer_id", "required": true, "schema": {"type": "string"}},
+        {"name": "conversion_action_id", "required": true, "schema": {"type": "string"}},
+        {"name": "ucp_checkout", "required": true, "schema": {"type": "object"}}
+      ],
+      "result": {"name": "conversion_receipt", "schema": {"type": "object"}}
+    },
+    {
+      "name": "ads_evaluate_roas_and_discount",
+      "summary": "Evaluates campaign ROAS against UCP checkout revenue and generates UCP Discount configs.",
+      "params": [
+        {"name": "campaign_id", "required": true, "schema": {"type": "string"}},
+        {"name": "ad_spend_minor", "required": true, "schema": {"type": "integer"}},
+        {"name": "ucp_revenue_minor", "required": true, "schema": {"type": "integer"}}
+      ],
+      "result": {"name": "roas_analysis", "schema": {"type": "object"}}
+    }
+  ]
+}

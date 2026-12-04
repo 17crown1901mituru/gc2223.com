@@ -1,0 +1,62 @@
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - ucp_base_url: ${args.ucp_base_url}
+          - item_id: ${ default(map.get(args, "item_id"), "prod_roses") }
+          - quantity: ${ default(map.get(args, "quantity"), 1) }
+          - buyer_email: ${ default(map.get(args, "buyer_email"), "buyer@example.com") }
+          - payment_token: ${ default(map.get(args, "payment_token"), "tok_gpay_live_001") }
+          - ucp_agent: "profile=\"https://workflows.example.com/.well-known/ucp\""
+    - discover_ucp_profile:
+        call: http.get
+        args:
+          url: ${ucp_base_url + "/.well-known/ucp"}
+          timeout: 10
+        result: discovery_resp
+    - create_checkout_session:
+        call: http.post
+        args:
+          url: ${ucp_base_url + "/checkout-sessions"}
+          headers:
+            Content-Type: "application/json"
+            Idempotency-Key: ${"wf-create-" + sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}
+            UCP-Agent: ${ucp_agent}
+          body:
+            line_items:
+              - item:
+                  id: ${item_id}
+                quantity: ${quantity}
+            buyer:
+              email: ${buyer_email}
+        result: checkout_resp
+    - extract_ap2_signature:
+        assign:
+          - checkout_id: ${checkout_resp.body.id}
+          - merchant_auth: ${checkout_resp.body.ap2.merchant_authorization}
+          - checkout_mandate: ${"sd-jwt-kb:" + text.substring(merchant_auth, 0, 32) + ":workflow-verified"}
+    - complete_checkout_with_ap2:
+        call: http.post
+        args:
+          url: ${ucp_base_url + "/checkout-sessions/" + checkout_id + "/complete"}
+          headers:
+            Content-Type: "application/json"
+            Idempotency-Key: ${"wf-complete-" + sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}
+            UCP-Agent: ${ucp_agent}
+          body:
+            payment:
+              instruments:
+                - handler_id: "psp_tokenizer_handler_1"
+                  type: "google_pay"
+                  credential:
+                    type: "token"
+                    token: ${payment_token}
+            ap2:
+              checkout_mandate: ${checkout_mandate}
+        result: complete_resp
+    - return_order_result:
+        return:
+          checkout_id: ${checkout_id}
+          status: ${complete_resp.body.status}
+          order: ${complete_resp.body.order}

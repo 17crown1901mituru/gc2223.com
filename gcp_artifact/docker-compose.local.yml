@@ -1,0 +1,32 @@
+version: "3.9"
+
+services:
+  firestore-emulator:
+    image: gcr.io/google.com/cloudsdktool/cloud-sdk:emulators
+    command: gcloud beta emulators firestore start --host-port=0.0.0.0:8085
+    ports:
+      - "8085:8085"
+
+  ucp-backend-python:
+    build:
+      context: ../ucp_core/ucp_backend_python
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - UCP_BUSINESS_ORIGIN=https://ucp.dev
+      - AP2_SIGNING_SECRET=local-dev-ap2-secret
+      - FIRESTORE_EMULATOR_HOST=firestore-emulator:8085
+    depends_on:
+      - firestore-emulator
+
+  ucp-backend-nodejs:
+    build:
+      context: ../ucp_core/ucp_backend_nodejs
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - UCP_BACKEND_URL=http://ucp-backend-python:8080
+    depends_on:
+      - ucp-backend-python

@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env*
+*.json.bak
+*secret*.json
+google_oauth.json
+gcp-sa-key.json
+raw_download.txt
+
+*.tar.gz
+my-tool

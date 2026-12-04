@@ -1,0 +1,16 @@
+name = "tantora-hub"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = false
+routes = [
+  { pattern = "tantora.gc2223.com", custom_domain = true }
+]
+
+[[rules]]
+type = "Text"
+globs = ["**/*.md"]
+fallthrough = true
+
+[[kv_namespaces]]
+binding = "WHITELIST_KV"
+id = "9f2b4aff68864e7ebe862fa4e63a7741"
